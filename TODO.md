@@ -1,5 +1,12 @@
 # Finesse — TODO
 
+## The same good copies, fetched again — v3.3.2 (2026-12-26)
+
+- 3.3.1 stopped blocking good downloads over their name, and searched for the episodes that were
+  still missing. A search often can't find the same copy again: it came from a search site's feed,
+  in a section Sonarr doesn't search for that kind of show. Finesse now fetches those exact copies
+  again from Sonarr's and Radarr's own history, once, and searches only for the rest.
+
 ## Downloads that finish by themselves, and a TV app that keeps up — v3.3.1 (2026-12-26)
 
 **Downloads and requests**

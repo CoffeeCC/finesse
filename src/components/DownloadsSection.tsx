@@ -263,7 +263,7 @@ function Row({ d, bps, watch, events, auto }: { d: ArrQueueItem; bps?: number; w
             <ul className="mt-2 space-y-1 border-t border-white/5 pt-2">
               {events.slice(0, 4).map((e) => (
                 <li key={e.at} className="text-ink-400">
-                  {ago(e.at)}: {e.what === 'filed' ? 'Finesse added a finished download to the library' : e.what === 'unblocked' ? 'Finesse allowed good copies again' : e.what === 'swapped' ? 'Finesse swapped a stuck download for another release' : e.what === 'dropped' ? 'Finesse cleared a download the library didn’t need' : 'Finesse is giving it a rest before trying again'} ({explainProblem(e.reason).what.replace(/\.$/, '').toLowerCase()})
+                  {ago(e.at)}: {e.what === 'filed' ? 'Finesse added a finished download to the library' : e.what === 'unblocked' ? 'Finesse allowed good copies again' : e.what === 'swapped' ? 'Finesse swapped a stuck download for another release' : e.what === 'dropped' ? 'Finesse cleared a download the library didn’t need' : 'Finesse is giving it a rest before trying again'} ({e.what === 'unblocked' ? e.reason : explainProblem(e.reason).what.replace(/\.$/, '').toLowerCase()})
                 </li>
               ))}
             </ul>

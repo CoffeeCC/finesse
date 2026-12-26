@@ -90,6 +90,9 @@ const LONG = 14 * 24 * 60 * 60_000
 /** Tries at filing one download before it's swapped for another copy after all, and how long that waits. */
 const MAX_FILINGS = 2
 const UNFILED_MS = 12 * 60 * 60_000
+/** How far back a release is worth fetching again, and how many at once. */
+const REFETCH_MS = 90 * 24 * 60 * 60_000
+const MAX_REFETCH = 60
 /** A torrent that hasn't moved a byte for this long is as good as stalled. */
 export const NO_PROGRESS_MS = 6 * HOUR
 /** How long a stalled download gets before it's swapped, unless Settings says otherwise (minutes). */
@@ -181,6 +184,8 @@ interface Saved {
   log: RescueEvent[]
   /** Good downloads that 3.2.9 and 3.3.0 threw away for their name have been unblocked again. */
   healed?: boolean
+  /** And those exact copies have been fetched again. */
+  refetched?: boolean
 }
 
 /** One file of a finished download, as the app reads it for a manual import. */
@@ -235,6 +240,7 @@ export class DownloadRescue {
           swaps: Object.fromEntries(swaps.slice(-QUEUE_LIMIT).map(([key, list]) => [key, list.filter(Number.isFinite).slice(-MAX_SWAPS_LONG)])),
           log: Array.isArray(raw?.log) ? raw.log.filter((event) => event && typeof event.at === 'string').slice(0, 60) : [],
           ...(raw?.healed === true ? { healed: true } : {}),
+          ...(raw?.refetched === true ? { refetched: true } : {}),
         }
       }
     } catch {
@@ -331,6 +337,8 @@ export class DownloadRescue {
         if (!this.swapsOf(key, now).long) changed = true
       }
       if (this.enabled && !this.saved.healed && (await this.heal(now))) changed = true
+      // 3.3.1 only searched for them, which often can't find the same copy again.
+      else if (this.enabled && this.saved.healed && !this.saved.refetched && (await this.refetchHealed(now))) changed = true
       for (const { app, api, kind } of APPS) {
         const svc = this.settings.get().services[app]
         if (!svc?.url || !svc.apiKey) continue
@@ -521,18 +529,109 @@ export class DownloadRescue {
           delete this.saved.swaps[key]
           const of = wrong.filter((b) => `${kind}-${kind === 'movie' ? b.movieId : b.seriesId}` === key)
           this.note({ at: new Date(now).toISOString(), key, title: mine.find((e) => e.key === key)!.title, what: 'unblocked', problem: 'import', reason: `${of.length} good ${of.length === 1 ? 'copy' : 'copies'} blocked by mistake` })
+          const refId = Number(key.split('-')[1])
           const episodeIds = [...new Set(of.flatMap((b) => b.episodeIds ?? []).filter(positiveId))].slice(0, 300)
-          const command = kind === 'movie' ? { name: 'MoviesSearch', movieIds: [of[0]!.movieId] } : episodeIds.length ? { name: 'EpisodeSearch', episodeIds: await this.missing(svc, api, episodeIds) } : null
+          // The very same copies first; a search only for what that didn't bring back.
+          const again = await this.refetch(svc, api, app, refId, now).catch(() => new Set<number>())
+          const command = kind === 'movie'
+            ? again.has(refId) ? null : { name: 'MoviesSearch', movieIds: [refId] }
+            : episodeIds.length ? { name: 'EpisodeSearch', episodeIds: (await this.missing(svc, api, episodeIds)).filter((id) => !again.has(id)) } : null
           if (command && (!('episodeIds' in command) || command.episodeIds!.length)) this.searches.push({ app, api, svc, command, attempts: 0 })
           log.info(`${key}: allowed ${of.length} good release${of.length === 1 ? '' : 's'} again that had been blocked for their name`)
         }
       }
       this.saved.healed = true
+      this.saved.refetched = true
       return true
     } catch (e) {
       log.debug(`couldn't check for wrongly blocked releases yet (${(e as Error).message})`)
       return false
     }
+  }
+
+  /** For servers that already did `heal` in 3.3.1: fetch the copies it allowed again. */
+  private async refetchHealed(now: number): Promise<boolean> {
+    try {
+      for (const { app, api, kind } of APPS) {
+        const svc = this.settings.get().services[app]
+        if (app === 'lidarr' || !svc?.url || !svc.apiKey) continue
+        const keys = new Set(this.saved.log.filter((e) => e.what === 'unblocked' && e.key.startsWith(`${kind}-`)).map((e) => e.key))
+        for (const key of keys) await this.refetch(svc, api, app, Number(key.split('-')[1]), now)
+      }
+      this.saved.refetched = true
+      return true
+    } catch (e) {
+      log.debug(`couldn't fetch the unblocked releases again yet (${(e as Error).message})`)
+      return false
+    }
+  }
+
+  /**
+   * Hand the app the exact releases it fetched before for a title, from its own history, for what's
+   * still missing. A search often can't find them again: they came from a site's feed, under another
+   * name or in a section the app doesn't search for this kind of show. Returns what's on its way
+   * (episode ids, or the movie's id).
+   */
+  private async refetch(svc: Endpoint, api: string, app: RescueApp, refId: number, now: number): Promise<Set<number>> {
+    const show = app === 'sonarr'
+    const got = new Set<number>()
+    const grabs = async () => {
+      const list = await this.call<{ id?: number; sourceTitle?: string; date?: string; episodeId?: number; data?: Record<string, string | undefined> }[]>(
+        svc, api, 'GET', show ? `/history/series?seriesId=${refId}&eventType=grabbed` : `/history/movie?movieId=${refId}&eventType=grabbed`)
+      return Array.isArray(list) ? list : []
+    }
+    const history = await grabs()
+    const past = history
+      .filter((h) => typeof h?.sourceTitle === 'string' && /^https?:/.test(h.data?.downloadUrl ?? '') && /^id$/i.test((show ? h.data?.seriesMatchType : h.data?.movieMatchType) ?? '') && now - Date.parse(h.date ?? '') < REFETCH_MS)
+      .sort((a, b) => Date.parse(b.date!) - Date.parse(a.date!))
+    if (!past.length) return got
+    const known = await this.call<Known & { hasFile?: boolean; monitored?: boolean }>(svc, api, 'GET', `/${show ? 'series' : 'movie'}/${refId}`)
+    const ours = asTitled(known)
+    if (!ours || known.monitored === false || (!show && known.hasFile)) return got
+    const wanted = show ? new Set(await this.missing(svc, api, [...new Set(past.map((h) => h.episodeId).filter(positiveId))].slice(0, 300))) : new Set([refId])
+    const queue = await this.call<{ records?: QueueRecord[] }>(svc, api, 'GET', '/queue?page=1&pageSize=500&includeUnknownMovieItems=false')
+    for (const r of queue?.records ?? []) wanted.delete((show ? r.episodeId : r.movieId) ?? 0)
+    const right = new Map<string, boolean>()
+    const sent = new Set<string>()
+    for (const h of past) {
+      const target = show ? h.episodeId : refId
+      if (!positiveId(target) || !wanted.has(target)) continue
+      const title = h.sourceTitle!
+      const { name, year } = nameOfRelease(title)
+      const same = `${wordsOf(name).join(' ')}|${year ?? ''}`
+      if (!right.has(same)) right.set(same, (await sameTitle(title, ours, (term) => this.lookup(svc, api, show, term))) === 'yes')
+      if (!right.get(same)) continue
+      wanted.delete(target)
+      // A pack is one release over many episodes.
+      if (sent.has(title)) continue
+      if (sent.size >= MAX_REFETCH) break
+      const d = h.data!
+      try {
+        await this.call(svc, api, 'POST', '/release/push', {
+          title, downloadUrl: d.downloadUrl, protocol: d.protocol === '2' || /torrent/i.test(d.protocol ?? '') ? 'torrent' : 'usenet', publishDate: d.publishedDate ?? h.date,
+          indexer: d.indexer, size: Number(d.size) || 0, ...(show ? { tvdbId: ours.id } : { tmdbId: ours.id }),
+        })
+        sent.add(title)
+      } catch {
+        /* refused: a search may still find another */
+      }
+    }
+    if (!sent.size) return got
+    // What really started: the app says "approved" even when the link turns out to be gone.
+    const before = new Set(history.map((h) => h.id))
+    const started = new Set<string>()
+    for (const h of await grabs()) {
+      const target = show ? h.episodeId : refId
+      if (before.has(h.id) || !positiveId(target) || !sent.has(h.sourceTitle ?? '')) continue
+      got.add(target)
+      started.add(h.sourceTitle!)
+    }
+    if (started.size) {
+      const title = known.title ?? past[0]!.sourceTitle!
+      this.note({ at: new Date(now).toISOString(), key: `${show ? 'series' : 'movie'}-${refId}`, title, what: 'unblocked', problem: 'import', reason: `${started.size} good ${started.size === 1 ? 'copy is' : 'copies are'} being downloaded again` })
+      log.info(`${title}: fetching ${started.size} good release${started.size === 1 ? '' : 's'} again`)
+    }
+    return got
   }
 
   /** Of these episodes, the ones the library doesn't have. */
