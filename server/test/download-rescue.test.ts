@@ -311,15 +311,17 @@ test('a good download with another of the show’s names is filed, not thrown aw
   assert.equal(r.status().watching.length, 0)
 })
 
-test('filing that doesn’t work is tried once more, then left for a person, never deleted', async () => {
+test('filing that doesn’t work is tried once more, and half a day later another copy is fetched', async () => {
   quiet()
   const r = new DownloadRescue(F.settings)
   sonarr.queue = [named(61)]
   let now = Date.now() + 1100 * HOUR
-  for (let i = 0; i < 40; i++) { await r.tick(now); now += HOUR }
-  assert.equal(sonarr.calls.filter((c) => c.method === 'DELETE').length, 0)
-  assert.equal(sonarr.calls.length, 2)
-  assert.deepEqual([r.status().watching[0]!.problem, r.status().watching[0]!.action], ['needs-person', 'report'])
+  for (let i = 0; i < 12; i++) { await r.tick(now); now += HOUR }
+  assert.deepEqual(sonarr.calls.map((c) => (c.body as { name?: string }).name), ['ManualImport', 'ManualImport'])
+  assert.deepEqual([r.status().watching[0]!.action, Boolean(r.status().watching[0]!.dueAt)], ['swap', true])
+  await r.tick(now)
+  assert.match(sonarr.calls[2]!.url, /blocklist=true/)
+  assert.equal((sonarr.calls[3]!.body as { name: string }).name, 'EpisodeSearch')
   sonarr.queue = []
 })
 

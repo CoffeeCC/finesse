@@ -134,18 +134,16 @@ function Row({ d, bps, watch, events, auto }: { d: ArrQueueItem; bps?: number; w
           ? [bps ? fmtSpeed(bps) : '', left != null ? `${roughly(left)} left` : ''].filter(Boolean).join(' · ') || 'Downloading'
           : 'Waiting its turn'
 
-  // Finished and fine: filing it is Finesse's job, unless it already tried.
-  const filing = problem?.fix === 'file' && watch?.problem !== 'needs-person'
+  // Finished and fine: filing it is Finesse's job. "Try another" would only throw a good copy away.
+  const filing = problem?.fix === 'file' && auto?.enabled !== false && (!watch || watch.action === 'file')
   const plan = !attention
     ? null
-    : problem!.fix === 'file'
-      ? filing
-        ? auto && !auto.enabled ? 'Automatic fixing is switched off.' : 'Finesse checks that it’s the right one and adds it, usually within a few minutes.'
-        : `Finesse couldn’t add it by itself. Add it in ${d.kind === 'movie' ? 'Radarr' : 'Sonarr'} (Activity, then the person icon next to it), or try another release.`
+    : filing
+      ? 'Finesse checks that it’s the right one and adds it by itself, usually within a few minutes.'
     : problem!.fix === 'person'
       ? null
       : watch?.exhausted
-        ? `Finesse tried ${watch.swaps} other releases today and they got stuck too, so it has stopped trying for now.`
+        ? 'The other releases got stuck too. Finesse gives it a rest and tries again by itself later.'
         : auto && !auto.enabled
           ? 'Automatic fixing is switched off.'
           : watch?.dueAt
@@ -198,8 +196,8 @@ function Row({ d, bps, watch, events, auto }: { d: ArrQueueItem; bps?: number; w
 
       {!d.done && (d.queueIds.length > 0 || d.nzoIds.length > 0 || hasMore) && (
         <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5">
-          {attention && d.queueIds.length > 0 && problem!.fix !== 'person' && (
-            <button type="button" onClick={retry} disabled={busy} className={filing ? BTN_QUIET : `${BTN} bg-amber-500 hover:bg-amber-400 font-semibold text-ink-950`}>
+          {attention && d.queueIds.length > 0 && problem!.fix !== 'person' && !filing && (
+            <button type="button" onClick={retry} disabled={busy} className={`${BTN} bg-amber-500 hover:bg-amber-400 font-semibold text-ink-950`}>
               {busy ? 'Working…' : problem!.fix === 'clear' ? 'Clear it now' : 'Try another release now'}
             </button>
           )}
@@ -265,7 +263,7 @@ function Row({ d, bps, watch, events, auto }: { d: ArrQueueItem; bps?: number; w
             <ul className="mt-2 space-y-1 border-t border-white/5 pt-2">
               {events.slice(0, 4).map((e) => (
                 <li key={e.at} className="text-ink-400">
-                  {ago(e.at)}: {e.what === 'filed' ? 'Finesse added a finished download to the library' : e.what === 'unblocked' ? 'Finesse allowed good copies again' : e.what === 'swapped' ? 'Finesse swapped a stuck download for another release' : e.what === 'dropped' ? 'Finesse cleared a download the library didn’t need' : 'Finesse stopped trying other releases for today'} ({explainProblem(e.reason).what.replace(/\.$/, '').toLowerCase()})
+                  {ago(e.at)}: {e.what === 'filed' ? 'Finesse added a finished download to the library' : e.what === 'unblocked' ? 'Finesse allowed good copies again' : e.what === 'swapped' ? 'Finesse swapped a stuck download for another release' : e.what === 'dropped' ? 'Finesse cleared a download the library didn’t need' : 'Finesse is giving it a rest before trying again'} ({explainProblem(e.reason).what.replace(/\.$/, '').toLowerCase()})
                 </li>
               ))}
             </ul>

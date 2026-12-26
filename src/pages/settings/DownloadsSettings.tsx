@@ -168,7 +168,7 @@ const WHAT: Record<RescueEvent['what'], { label: string; tone: string }> = {
   unblocked: { label: 'Allowed again', tone: 'text-emerald-300' },
   swapped: { label: 'Swapped for another release', tone: 'text-emerald-300' },
   dropped: { label: 'Removed (not needed any more)', tone: 'text-ink-200' },
-  'gave-up': { label: 'Left for you', tone: 'text-amber-200' },
+  'gave-up': { label: 'Trying again later', tone: 'text-amber-200' },
 }
 
 function ago(iso: string | null | undefined): string {
@@ -186,7 +186,7 @@ function ago(iso: string | null | undefined): string {
 function due(w: RescueWatch, on: boolean): string {
   if (w.action === 'report') return 'Needs a person: Finesse won’t touch it'
   if (w.action === 'file') return 'Being added to your library'
-  if (w.exhausted) return w.swaps >= 3 ? 'Swapped 3 times today: left for tomorrow' : 'Kept coming back wrong: left for you'
+  if (w.exhausted) return w.swaps >= 3 ? 'Swapped 3 times today: tries again tomorrow' : 'Kept coming back wrong: tries again in a few days'
   if (!on) return 'Automatic rescue is off'
   const t = w.dueAt ? Date.parse(w.dueAt) : NaN
   if (!Number.isFinite(t)) return 'Next check'
@@ -273,7 +273,7 @@ export function DownloadRescue() {
             <span className="block text-sm font-semibold text-white">Rescue stuck downloads automatically</span>
             <span className="mt-0.5 block text-[13px] leading-snug text-ink-400">
               A finished download that’s only stuck over its name is checked and added to your library. One that stalls or fails is dropped for another release, at most{' '}
-              {st.maxSwaps} times a day per title. Anything Finesse can’t fix waits for you under Downloading.
+              {st.maxSwaps} times a day per title. Only what a person has to sort out, like a full disk, waits for you under Downloading.
             </span>
           </span>
           <span className={`shrink-0 h-7 w-12 rounded-full p-1 transition-colors ${on ? 'bg-accent-fill' : 'bg-ink-700'}`} aria-hidden>

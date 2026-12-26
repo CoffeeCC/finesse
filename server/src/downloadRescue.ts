@@ -15,7 +15,7 @@
 //   • a problem only a person can fix (a full disk, a folder the app can't write to) is never
 //     "fixed" by downloading something else: it's reported, with what to do;
 //   • a title gets at most MAX_SWAPS automatic replacements a day, and MAX_SWAPS_LONG in two weeks,
-//     then it's left for a person;
+//     then it waits until those are behind it and tries again (keepLooking.ts looks as well);
 //   • nothing is touched before its waiting time is up (an hour for a stalled one unless
 //     Settings says otherwise; a download that failed outright is replaced straight away), and
 //     a download that starts moving again is forgotten.
@@ -82,13 +82,14 @@ export interface Diagnosis {
 
 const MIN = 60_000
 const HOUR = 60 * MIN
-/** Automatic replacements per title per day; after that it's left for a person. */
+/** Automatic replacements per title per day; after that it waits for the next day. */
 export const MAX_SWAPS = 3
 /** And per title in two weeks: whatever keeps coming back wrong won't come right by trying again. */
 export const MAX_SWAPS_LONG = 8
 const LONG = 14 * 24 * 60 * 60_000
-/** Tries at filing one download before it's left for a person. */
+/** Tries at filing one download before it's swapped for another copy after all, and how long that waits. */
 const MAX_FILINGS = 2
+const UNFILED_MS = 12 * 60 * 60_000
 /** A torrent that hasn't moved a byte for this long is as good as stalled. */
 export const NO_PROGRESS_MS = 6 * HOUR
 /** How long a stalled download gets before it's swapped, unless Settings says otherwise (minutes). */
@@ -394,7 +395,7 @@ export class DownloadRescue {
               watching.push({ key, title, problem: d.problem, action: 'file', reason: d.reason, swaps: 0, exhausted: false })
               continue
             }
-            if ((s.filed ?? 0) >= MAX_FILINGS) d = { ...d, problem: 'needs-person', action: 'report' }
+            if ((s.filed ?? 0) >= MAX_FILINGS) d = { ...d, action: 'swap', waitMs: UNFILED_MS }
             else if (!this.enabled) d = { ...d, waitMs: 0 }
             else {
               const out = s.notOurs ? 'no' : await this.fileIt(svc, api, app, refId, rows).catch((e) => {
@@ -412,7 +413,7 @@ export class DownloadRescue {
               // Something else under this title's id: another copy, like any that can't be filed. No
               // answer from the show database: keep it a while longer, it may well be the right one.
               if (out === 'no') s.notOurs = true
-              d = { ...d, action: 'swap', waitMs: out === 'no' ? HOUR : 12 * HOUR }
+              d = { ...d, action: 'swap', waitMs: out === 'no' ? HOUR : UNFILED_MS }
             }
           }
           const { day, long } = this.swapsOf(key, now)
