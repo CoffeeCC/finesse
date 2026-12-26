@@ -450,12 +450,12 @@ test('a movie under another name is filed too; another movie under its id is swa
 
 // ---------- Fetching the unblocked copies again ----------
 
-test('the very same copies are fetched again from history, once; the wrong show and dead links aren’t counted', async () => {
+test('the very same copies are fetched again from history; SABnzbd forgets just those, and a dead link is given up on', async () => {
   const MACROSS = { id: 106, title: 'Macross', tvdbId: 73038, year: 1982, monitored: true, alternateTitles: [] }
   const name = (e: number) => `The.Super.Dimension.Fortress.Macross.1982.S01E0${e}.1080p.BluRay.x264`
   const day = (n: number) => new Date(Date.now() - n * 24 * HOUR).toISOString()
   const grab = (id: number, episodeId: number, sourceTitle: string, over: Record<string, string> = {}, ago = 18) => ({
-    id, episodeId, sourceTitle, date: day(ago), data: { seriesMatchType: 'Id', downloadUrl: `http://site.invalid/${id}`, protocol: '1', indexer: 'Site', size: '9', publishedDate: day(18), ...over },
+    id, episodeId, sourceTitle, downloadId: `SABnzbd_nzo_${id}`, date: day(ago), data: { seriesMatchType: 'Id', downloadUrl: `http://site.invalid/${id}`, protocol: '1', indexer: 'Site', size: '9', publishedDate: day(18), ...over },
   })
   const history = [
     grab(1, 1, name(1)), grab(2, 2, name(2)), // 2 is in the library by now
@@ -464,20 +464,29 @@ test('the very same copies are fetched again from history, once; the wrong show 
     grab(5, 5, name(5), { seriesMatchType: 'Title' }), grab(6, 6, name(6), {}, 200), grab(7, 7, name(7)), // 7 is downloading already
   ]
   const pushed: Record<string, unknown>[] = []
+  const forgotten: string[] = []
+  const queue = [{ id: 70, episodeId: 7, seriesId: 106, status: 'downloading', trackedDownloadStatus: 'ok', sizeleft: 5 }]
   const server = createServer(async (req, res) => {
     let raw = ''
     for await (const c of req) raw += c
     const url = req.url ?? ''
     let out: unknown = {}
-    if (url.startsWith('/api/v3/history/series?')) out = history
+    if (url.startsWith('/sab/api?')) {
+      const q = new URL(url, 'http://x').searchParams
+      assert.deepEqual([q.get('mode'), q.get('name'), q.get('archive'), q.get('del_files')], ['history', 'delete', '0', null])
+      forgotten.push(q.get('value')!)
+    } else if (url.startsWith('/api/v3/history/series?')) out = history
     else if (url === '/api/v3/series/106') out = MACROSS
     else if (url.startsWith('/api/v3/series/lookup')) out = /Frontier/i.test(url) ? [{ title: 'Macross Frontier', tvdbId: 81178, year: 2008 }, MACROSS] : [MACROSS]
     else if (url.startsWith('/api/v3/episode?')) out = [...url.matchAll(/episodeIds=(\d+)/g)].map((m) => ({ id: Number(m[1]), hasFile: m[1] === '2', monitored: true }))
-    else if (url.startsWith('/api/v3/queue?')) out = { records: [{ id: 70, episodeId: 7, seriesId: 106, status: 'downloading', trackedDownloadStatus: 'ok', sizeleft: 5 }] }
+    else if (url.startsWith('/api/v3/queue?')) out = { records: queue }
     else if (url === '/api/v3/release/push') {
       const b = JSON.parse(raw) as Record<string, unknown>
       pushed.push(b)
-      if (b.title !== name(3)) history.push(grab(100 + pushed.length, 1, String(b.title), {}, 0))
+      if (b.title !== name(3)) {
+        history.push(grab(100 + pushed.length, 1, String(b.title), {}, 0))
+        queue.push({ ...queue[0]!, id: 71, episodeId: 1 })
+      }
       out = [{ approved: true }]
     }
     res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -487,16 +496,19 @@ test('the very same copies are fetched again from history, once; the wrong show 
   const configDir = mkdtempSync(join(tmpdir(), 'refetch-'))
   // A server that already cleared the blocks in 3.3.1.
   writeFileSync(join(configDir, 'download-rescue.json'), JSON.stringify({ swaps: {}, healed: true, log: [{ at: day(0), key: 'series-106', title: name(1), what: 'unblocked', problem: 'import', reason: 'x' }] }))
-  const settings = { paths: { ...F.settings.paths, configDir }, get: () => ({ services: { sonarr: { url, apiKey: 'k' } }, downloads: {} }) } as unknown as typeof F.settings
+  const settings = { paths: { ...F.settings.paths, configDir }, get: () => ({ services: { sonarr: { url, apiKey: 'k' }, sabnzbd: { url: `${url}/sab`, apiKey: 's' } }, downloads: {} }) } as unknown as typeof F.settings
   try {
     const r = new DownloadRescue(settings)
     await r.tick()
+    assert.deepEqual(forgotten, ['SABnzbd_nzo_1', 'SABnzbd_nzo_3'])
     assert.deepEqual(pushed.map((p) => p.title), [name(1), name(3)])
     assert.deepEqual([pushed[0]!.downloadUrl, pushed[0]!.protocol, pushed[0]!.tvdbId], ['http://site.invalid/1', 'usenet', 73038])
     assert.deepEqual([r.status().log[0]!.what, r.status().log[0]!.title, r.status().log[0]!.reason], ['unblocked', 'Macross', '1 good copy is being downloaded again'])
-    await r.tick(Date.now() + HOUR)
-    await new DownloadRescue(settings).tick(Date.now() + 2 * HOUR)
-    assert.equal(pushed.length, 2, 'only once, across restarts too')
+    // What didn't start is tried again an hour later, across restarts, and then left to the searches.
+    await r.tick(Date.now() + HOUR / 2)
+    assert.equal(pushed.length, 2)
+    for (let h = 2; h < 12; h += 2) await new DownloadRescue(settings).tick(Date.now() + h * HOUR)
+    assert.deepEqual(pushed.slice(2).map((p) => p.title), [name(3), name(3), name(3)])
   } finally {
     server.closeAllConnections()
     server.close()

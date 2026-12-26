@@ -1,5 +1,11 @@
 # Finesse — TODO
 
+## SABnzbd lets the good copies back in — v3.3.3 (2026-12-26)
+
+- SABnzbd turns down anything it has downloaded before, so the copies 3.3.2 fetched again were
+  refused. Finesse now has it forget exactly those entries first (no files are touched), and tries
+  again an hour later for any that didn't start.
+
 ## The same good copies, fetched again — v3.3.2 (2026-12-26)
 
 - 3.3.1 stopped blocking good downloads over their name, and searched for the episodes that were
