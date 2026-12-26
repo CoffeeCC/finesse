@@ -6,7 +6,9 @@ import { test } from 'node:test'
 import { bytes, explainProblem, roughly, speed } from '../../src/lib/downloadProblems.ts'
 import { diagnose } from '../src/downloadRescue.ts'
 
-const CASES: [string, 'auto' | 'clear' | 'person'][] = [
+const CASES: [string, 'file' | 'auto' | 'clear' | 'person'][] = [
+  ['Found matching series via grab history, but release was matched to series by ID. Automatic import is not possible. See the FAQ for details.', 'file'],
+  ['Found matching movie via grab history, but release was matched to movie by ID. Automatic import is not possible.', 'file'],
   ['The download is stalled with no connections', 'auto'],
   ['qBittorrent is downloading metadata', 'auto'],
   ['One or more episodes expected in this release were not imported or missing from the release', 'auto'],
@@ -34,6 +36,7 @@ test('the page and the server agree on what only a person can fix', () => {
     const d = diagnose({ id: 1, status: 'completed', trackedDownloadStatus: 'warning', trackedDownloadState: 'importFailed', statusMessages: [{ messages: [msg] }] })
     assert.equal(d?.action === 'report', fix === 'person', msg)
     assert.equal(d?.action === 'drop', fix === 'clear', msg)
+    assert.equal(d?.action === 'file', fix === 'file', msg)
   }
 })
 

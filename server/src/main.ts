@@ -56,6 +56,7 @@ export async function main(ref: StackRef = {}, plugins: Plugin[] = defaultPlugin
   // The game store reads its feeds now and twice a day (only when it's on and has any).
   deps.gameStore?.start()
   deps.downloadRescue?.start()
+  deps.downloadRescue?.looking.start()
   deps.connectionRepairs?.start()
 
   // Wolf games in Finesse's page: Moonlight-Web, on a port of its own (it needs a whole address).
@@ -109,6 +110,7 @@ export async function main(ref: StackRef = {}, plugins: Plugin[] = defaultPlugin
     stopping = true
     log.info(`${sig} — shutting down`)
     deps.downloadRescue?.stop()
+    deps.downloadRescue?.looking.stop()
     deps.connectionRepairs?.stop()
     secure?.close()
     stream?.close()

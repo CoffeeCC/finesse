@@ -8,8 +8,8 @@
 export interface ProblemExplained {
   /** What happened, one sentence. */
   what: string
-  /** auto: another release fixes it. clear: nothing's wrong, it just isn't needed. person: someone has to act. */
-  fix: 'auto' | 'clear' | 'person'
+  /** file: it's finished and fine, it only has to be put in the library. auto: another release fixes it. clear: nothing's wrong, it just isn't needed. person: someone has to act. */
+  fix: 'file' | 'auto' | 'clear' | 'person'
   /** What a person should do, when it's theirs to fix. */
   todo?: string
 }
@@ -19,6 +19,7 @@ const RULES: { test: RegExp; out: ProblemExplained }[] = [
   { test: /permission|access to the path|denied|read-only|is not writable/i, out: { what: 'The library folder can’t be written to.', fix: 'person', todo: 'Whoever runs the server needs to check the folder’s permissions.' } },
   { test: /remote path|path mapping|does not exist|doesn'?t exist|not found on disk|not accessible|root folder/i, out: { what: 'The downloaded files aren’t where the library expects them.', fix: 'person', todo: 'Whoever runs the server needs to check the download folders (Settings → Server → Connected apps).' } },
   { test: /unable to connect|couldn'?t connect|authentication|unauthori[sz]ed|download client (is )?unavailable/i, out: { what: 'The download app isn’t answering.', fix: 'person', todo: 'Check it’s running in Settings → Server → Connected apps.' } },
+  { test: /matched to (series|movie) by id/i, out: { what: 'It’s finished, but the file goes by another name, so the library wasn’t sure it’s the right one.', fix: 'file' } },
   { test: /not an upgrade|not a(n)? (quality|custom format) (revision )?upgrade|already (exists|imported|in (your|the) library)|has a better|existing file/i, out: { what: 'The library already has this, as good or better.', fix: 'clear' } },
   { test: /stalled|no connections|no seeds|no peers|dead torrent|not seeded/i, out: { what: 'Nobody is sharing this torrent right now, so nothing is arriving.', fix: 'auto' } },
   { test: /downloading metadata|metadata/i, out: { what: 'The torrent never got started: nobody is sharing it.', fix: 'auto' } },
@@ -27,7 +28,7 @@ const RULES: { test: RegExp; out: ProblemExplained }[] = [
   { test: /no files found|no (video|audio) files|not a valid|unable to parse|couldn'?t be parsed|unknown (movie|series|episode|artist|album)/i, out: { what: 'It downloaded, but it isn’t what it said it was.', fix: 'auto' } },
   { test: /password|encrypted|rar|unpack|extract|corrupt|crc|par2|repair|damaged|incomplete/i, out: { what: 'The download was damaged or locked and couldn’t be opened.', fix: 'auto' } },
   { test: /aborted|cannot be completed|failed|missing articles|too many articles|dmca|removed/i, out: { what: 'The download failed part-way: pieces of it are gone from where it was coming from.', fix: 'auto' } },
-  { test: /matched to (series|movie) by id|manual import|interaction required|unable to determine/i, out: { what: 'It downloaded, but the library can’t tell for sure what it is.', fix: 'auto' } },
+  { test: /manual import|interaction required|unable to determine/i, out: { what: 'It downloaded, but the library can’t tell for sure what it is.', fix: 'auto' } },
 ]
 
 /** Explains an app's own reason for a stuck download. */

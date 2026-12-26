@@ -8,10 +8,14 @@
 // that release again, and has it search for another. The other way of downloading is a
 // candidate like any other, so a dead torrent can come back from Usenet and the other way round.
 //
+// A finished download that's only stuck because of its *name* isn't thrown away: when the show
+// database agrees it's the right title (sameTitle.ts), it's filed in the library as it is.
+//
 // It is careful:
 //   • a problem only a person can fix (a full disk, a folder the app can't write to) is never
 //     "fixed" by downloading something else: it's reported, with what to do;
-//   • a title gets at most MAX_SWAPS automatic replacements a day, then it's left for a person;
+//   • a title gets at most MAX_SWAPS automatic replacements a day, and MAX_SWAPS_LONG in two weeks,
+//     then it's left for a person;
 //   • nothing is touched before its waiting time is up (an hour for a stalled one unless
 //     Settings says otherwise; a download that failed outright is replaced straight away), and
 //     a download that starts moving again is forgotten.
@@ -26,7 +30,9 @@ import type { Endpoint, SettingsStore } from './config.ts'
 import { ApiError, readJson, sendJson, type Router } from './http/core.ts'
 import { joinUrl } from './http/proxy.ts'
 import { logger } from './log.ts'
+import { KeepLooking } from './keepLooking.ts'
 import { positiveId } from './policy.ts'
+import { sameTitle, wordsOf, nameOfRelease, type Titled } from './sameTitle.ts'
 
 const log = logger('downloads')
 
@@ -61,11 +67,11 @@ export interface QueueRecord {
 }
 
 export type Problem = 'stalled' | 'slow' | 'failed' | 'import' | 'not-needed' | 'needs-person'
-export type Action = 'swap' | 'drop' | 'report'
+export type Action = 'file' | 'swap' | 'drop' | 'report'
 
 export interface Diagnosis {
   problem: Problem
-  /** swap: drop it, never pick that release again, search for another. drop: just take it out of
+  /** file: it's finished and fine, only its name doesn't match: put it in the library. swap: drop it, never pick that release again, search for another. drop: just take it out of
    *  the queue (the library already has something as good). report: only a person can fix it. */
   action: Action
   /** How long it may stay like this before the rescuer acts (ms). */
@@ -78,6 +84,11 @@ const MIN = 60_000
 const HOUR = 60 * MIN
 /** Automatic replacements per title per day; after that it's left for a person. */
 export const MAX_SWAPS = 3
+/** And per title in two weeks: whatever keeps coming back wrong won't come right by trying again. */
+export const MAX_SWAPS_LONG = 8
+const LONG = 14 * 24 * 60 * 60_000
+/** Tries at filing one download before it's left for a person. */
+const MAX_FILINGS = 2
 /** A torrent that hasn't moved a byte for this long is as good as stalled. */
 export const NO_PROGRESS_MS = 6 * HOUR
 /** How long a stalled download gets before it's swapped, unless Settings says otherwise (minutes). */
@@ -101,6 +112,8 @@ const lower = (value: unknown) => typeof value === 'string' ? value.toLowerCase(
 const NEEDS_PERSON = /permission|access to the path|denied|read-only|disk (is )?full|not enough (free )?space|no space left|free space|does not exist|doesn'?t exist|not found on disk|remote path|path mapping|is not writable|not accessible|unable to connect|couldn'?t connect|authentication|unauthori[sz]ed|download client (is )?unavailable|root folder/i
 // The library already has this, as good or better: nothing to replace, just clear it away.
 const NOT_NEEDED = /not an upgrade|not a(n)? (quality|custom format) (revision )?upgrade|already (exists|imported|in (your|the) library)|has a better|existing file|same (file|size) /i
+/** Finished, but the app only knows it by the search site's id tag, so it won't file it by itself. */
+export const BY_ID = /matched to (series|movie) by id/i
 const STALLED = /stalled|no connections|no seeds|no peers|downloading metadata|metadata (download|timed|timeout)|dead torrent|not seeded/i
 
 /**
@@ -121,6 +134,7 @@ export function diagnose(r: QueueRecord, noProgressMs = 0, stalledMs = DEFAULT_S
 
   const finished = status === 'completed' || state === 'importpending' || state === 'importfailed' || state === 'importblocked' || state === 'importing'
   if (troubled && finished) {
+    if (BY_ID.test(text)) return { problem: 'import', action: 'file', waitMs: 0, reason: msgs.find((m) => BY_ID.test(m))! }
     if (NOT_NEEDED.test(text)) return { problem: 'not-needed', action: 'drop', waitMs: 30 * MIN, reason: msgs[0]! }
     return { problem: 'import', action: 'swap', waitMs: HOUR, reason: msgs[0] ?? 'It downloaded but couldn’t be added to the library' }
   }
@@ -140,7 +154,7 @@ export interface RescueEvent {
   /** `movie-12`, `series-4`, `artist-9`: the same keys the app's queue uses. */
   key: string
   title: string
-  what: 'swapped' | 'dropped' | 'gave-up'
+  what: 'filed' | 'swapped' | 'dropped' | 'gave-up' | 'unblocked'
   problem: Problem
   reason: string
   via?: string
@@ -164,6 +178,31 @@ export interface RescueWatch {
 interface Saved {
   swaps: Record<string, number[]>
   log: RescueEvent[]
+  /** Good downloads that 3.2.9 and 3.3.0 threw away for their name have been unblocked again. */
+  healed?: boolean
+}
+
+/** One file of a finished download, as the app reads it for a manual import. */
+interface ImportFile {
+  path?: string
+  folderName?: string
+  series?: { id?: number }
+  movie?: { id?: number }
+  episodes?: { id?: number }[]
+  quality?: unknown
+  languages?: unknown
+  releaseGroup?: string
+  indexerFlags?: number
+  releaseType?: string
+  rejections?: { reason?: string }[]
+}
+
+/** A show or movie as the apps describe it. */
+interface Known { title?: string; year?: number; tvdbId?: number; tmdbId?: number; alternateTitles?: { title?: string }[] }
+const asTitled = (k: Known | null | undefined): Titled | null => {
+  const id = k?.tvdbId || k?.tmdbId
+  if (!k || typeof k.title !== 'string' || !positiveId(id)) return null
+  return { title: k.title, id, ...(k.year ? { year: k.year } : {}), alternates: (Array.isArray(k.alternateTitles) ? k.alternateTitles : []).map((a) => a?.title).filter((t): t is string => typeof t === 'string') }
 }
 
 const titleOf = (r: QueueRecord) => [r.movie?.title, r.series?.title, r.artist?.artistName, r.title]
@@ -176,7 +215,7 @@ export class DownloadRescue {
   private file: string
   private saved: Saved = { swaps: {}, log: [] }
   /** Per queue row: when it was first seen stuck, and its remaining size last time it changed. */
-  private seen = new Map<string, { stuckSince?: number; problem?: Problem; left?: number; movedAt: number }>()
+  private seen = new Map<string, { stuckSince?: number; problem?: Problem; left?: number; movedAt: number; filed?: number; filedAt?: number; notOurs?: boolean }>()
   private searches: { app: RescueApp; api: string; svc: Endpoint; command: object; attempts: number }[] = []
   private watching: RescueWatch[] = []
   private timer: NodeJS.Timeout | null = null
@@ -192,8 +231,9 @@ export class DownloadRescue {
         const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Saved>
         const swaps = Object.entries(raw?.swaps ?? {}).filter(([key, list]) => /^(movie|series|artist)-\d+$/.test(key) && Array.isArray(list))
         this.saved = {
-          swaps: Object.fromEntries(swaps.slice(-QUEUE_LIMIT).map(([key, list]) => [key, list.filter(Number.isFinite).slice(-MAX_SWAPS)])),
+          swaps: Object.fromEntries(swaps.slice(-QUEUE_LIMIT).map(([key, list]) => [key, list.filter(Number.isFinite).slice(-MAX_SWAPS_LONG)])),
           log: Array.isArray(raw?.log) ? raw.log.filter((event) => event && typeof event.at === 'string').slice(0, 60) : [],
+          ...(raw?.healed === true ? { healed: true } : {}),
         }
       }
     } catch {
@@ -244,11 +284,12 @@ export class DownloadRescue {
     }
   }
 
-  private swapsToday(key: string, now: number): number {
-    const recent = (this.saved.swaps[key] ?? []).filter((t) => now - t < 24 * HOUR)
+  /** Automatic replacements of a title in the last day, and in the last two weeks. */
+  private swapsOf(key: string, now: number): { day: number; long: number } {
+    const recent = (this.saved.swaps[key] ?? []).filter((t) => now - t < LONG)
     if (recent.length) this.saved.swaps[key] = recent
     else delete this.saved.swaps[key]
-    return recent.length
+    return { day: recent.filter((t) => now - t < 24 * HOUR).length, long: recent.length }
   }
 
   private note(e: RescueEvent) {
@@ -286,8 +327,9 @@ export class DownloadRescue {
       const alive = new Set<string>()
       let changed = false
       for (const key of Object.keys(this.saved.swaps)) {
-        if (!this.swapsToday(key, now)) changed = true
+        if (!this.swapsOf(key, now).long) changed = true
       }
+      if (this.enabled && !this.saved.healed && (await this.heal(now))) changed = true
       for (const { app, api, kind } of APPS) {
         const svc = this.settings.get().services[app]
         if (!svc?.url || !svc.apiKey) continue
@@ -319,6 +361,7 @@ export class DownloadRescue {
           // problem on any row guards the whole download, regardless of upstream row order.
           const diagnoses = rows.map((row) => ({ row, diagnosis: diagnose(row, 0, stalledMs) }))
           const selected = diagnoses.find((entry) => entry.diagnosis?.action === 'report') ??
+            diagnoses.find((entry) => entry.diagnosis?.action === 'file') ??
             diagnoses.find((entry) => entry.diagnosis?.action === 'swap') ??
             (diagnoses.every((entry) => entry.diagnosis?.action === 'drop') ? diagnoses[0] : undefined)
           const r = selected?.row ?? rows[0]!
@@ -332,7 +375,7 @@ export class DownloadRescue {
             s.movedAt = now
             s.stuckSince = undefined
           }
-          const d = selected?.diagnosis ?? (diagnoses.every((entry) => !entry.diagnosis) ? diagnose(r, now - s.movedAt, stalledMs) : null)
+          let d = selected?.diagnosis ?? (diagnoses.every((entry) => !entry.diagnosis) ? diagnose(r, now - s.movedAt, stalledMs) : null)
           if (!d) {
             s.stuckSince = undefined
             this.seen.set(rowKey, s)
@@ -344,8 +387,37 @@ export class DownloadRescue {
           this.seen.set(rowKey, s)
           const key = `${kind}-${refId}`
           const title = titleOf(r)
-          const swaps = this.swapsToday(key, now)
-          const exhausted = d.action === 'swap' && swaps >= MAX_SWAPS
+          if (d.action === 'file') {
+            // Copying a big file into the library takes a while: give it time before trying once more.
+            if (s.filedAt !== undefined && now - s.filedAt < 45 * MIN) {
+              this.seen.set(rowKey, s)
+              watching.push({ key, title, problem: d.problem, action: 'file', reason: d.reason, swaps: 0, exhausted: false })
+              continue
+            }
+            if ((s.filed ?? 0) >= MAX_FILINGS) d = { ...d, problem: 'needs-person', action: 'report' }
+            else if (!this.enabled) d = { ...d, waitMs: 0 }
+            else {
+              const out = s.notOurs ? 'no' : await this.fileIt(svc, api, app, refId, rows).catch((e) => {
+                log.warn(`${title}: couldn't file a finished download (${(e as Error).message})`)
+                return 'unsure' as const
+              })
+              if (out === 'filed') {
+                s.filed = (s.filed ?? 0) + 1
+                s.filedAt = now
+                this.note({ at: new Date(now).toISOString(), key, title, what: 'filed', problem: d.problem, reason: d.reason, via: r.protocol })
+                log.info(`${title}: filed a finished download the app couldn't match by name`)
+                changed = true
+                continue
+              }
+              // Something else under this title's id: another copy, like any that can't be filed. No
+              // answer from the show database: keep it a while longer, it may well be the right one.
+              if (out === 'no') s.notOurs = true
+              d = { ...d, action: 'swap', waitMs: out === 'no' ? HOUR : 12 * HOUR }
+            }
+          }
+          const { day, long } = this.swapsOf(key, now)
+          const swaps = day
+          const exhausted = d.action === 'swap' && (day >= MAX_SWAPS || long >= MAX_SWAPS_LONG)
           const due = s.stuckSince + d.waitMs
           const willAct = this.enabled && d.action !== 'report' && !exhausted
           watching.push({ key, title, problem: d.problem, action: d.action, reason: d.reason, ...(willAct ? { dueAt: new Date(due).toISOString() } : {}), swaps, exhausted })
@@ -380,6 +452,92 @@ export class DownloadRescue {
     } finally {
       this.running = false
     }
+  }
+
+  /** Put a finished download in the library, if it really is the title it was fetched for. */
+  private async fileIt(svc: Endpoint, api: string, app: RescueApp, refId: number, rows: QueueRecord[]): Promise<'filed' | 'no' | 'unsure'> {
+    const r = rows[0]!
+    if (app === 'lidarr' || !r.downloadId) return 'no'
+    const show = app === 'sonarr'
+    const ours = asTitled(await this.call<Known>(svc, api, 'GET', `/${show ? 'series' : 'movie'}/${refId}`))
+    if (!ours) return 'unsure'
+    const same = await sameTitle(r.title ?? '', ours, (term) => this.lookup(svc, api, show, term))
+    if (same !== 'yes') return same
+    const files = await this.call<ImportFile[]>(svc, api, 'GET', `/manualimport?downloadId=${encodeURIComponent(r.downloadId)}&filterExistingFiles=true`)
+    if (!Array.isArray(files)) return 'unsure'
+    const wanted = new Set(rows.map((row) => row.episodeId).filter(positiveId))
+    const good = files.filter((f) => {
+      if (!f || typeof f.path !== 'string' || (f.rejections ?? []).some((x) => x?.reason && !BY_ID.test(x.reason))) return false
+      const id = show ? f.series?.id : f.movie?.id
+      if (id !== undefined && id !== refId) return false
+      if (!show) return true
+      const eps = (f.episodes ?? []).map((e) => e?.id).filter(positiveId)
+      return eps.length > 0 && eps.every((id) => !wanted.size || wanted.has(id))
+    })
+    if (!good.length) return 'no'
+    await this.call(svc, api, 'POST', '/command', {
+      name: 'ManualImport',
+      importMode: 'auto',
+      files: good.map((f) => ({
+        path: f.path, folderName: f.folderName, downloadId: r.downloadId, quality: f.quality, languages: f.languages, releaseGroup: f.releaseGroup, indexerFlags: f.indexerFlags ?? 0,
+        ...(show ? { seriesId: refId, episodeIds: f.episodes!.map((e) => e.id), releaseType: f.releaseType } : { movieId: refId }),
+      })),
+    })
+    return 'filed'
+  }
+
+  private async lookup(svc: Endpoint, api: string, show: boolean, term: string): Promise<Titled[]> {
+    const found = await this.call<Known[]>(svc, api, 'GET', `/${show ? 'series' : 'movie'}/lookup?term=${encodeURIComponent(term)}`)
+    return Array.isArray(found) ? found.map(asTitled).filter((t): t is Titled => t !== null) : []
+  }
+
+  /**
+   * Once, after updating: 3.2.9 and 3.3.0 replaced finished downloads whose name didn't match, and
+   * told the app never to pick those releases again. They were fine, so they're allowed again and
+   * their episodes are searched for. True when it's done (or there was nothing to do).
+   */
+  private async heal(now: number): Promise<boolean> {
+    const victims = this.saved.log.filter((e) => e.what === 'swapped' && BY_ID.test(e.reason ?? ''))
+    try {
+      for (const { app, api, kind } of APPS) {
+        if (app === 'lidarr') continue
+        const mine = victims.filter((e) => e.key.startsWith(`${kind}-`))
+        const svc = this.settings.get().services[app]
+        if (!mine.length || !svc?.url || !svc.apiKey) continue
+        // The notes only go back 60 actions; the same show's other releases have the same name.
+        const names = new Set(mine.map((e) => `${e.key}|${wordsOf(nameOfRelease(e.title).name).join(' ')}`))
+        const blocked: { id?: number; sourceTitle?: string; seriesId?: number; movieId?: number; episodeIds?: number[] }[] = []
+        for (let page = 1; page <= 10; page++) {
+          const got = await this.call<{ records?: typeof blocked }>(svc, api, 'GET', `/blocklist?page=${page}&pageSize=200&sortKey=date&sortDirection=descending`)
+          const list = Array.isArray(got?.records) ? got.records : []
+          blocked.push(...list)
+          if (list.length < 200) break
+        }
+        const wrong = blocked.filter((b) => positiveId(b?.id) && names.has(`${kind}-${kind === 'movie' ? b.movieId : b.seriesId}|${wordsOf(nameOfRelease(b.sourceTitle ?? '').name).join(' ')}`))
+        if (!wrong.length) continue
+        await this.call(svc, api, 'DELETE', '/blocklist/bulk', { ids: wrong.map((b) => b.id) })
+        for (const key of new Set(wrong.map((b) => `${kind}-${kind === 'movie' ? b.movieId : b.seriesId}`))) {
+          delete this.saved.swaps[key]
+          const of = wrong.filter((b) => `${kind}-${kind === 'movie' ? b.movieId : b.seriesId}` === key)
+          this.note({ at: new Date(now).toISOString(), key, title: mine.find((e) => e.key === key)!.title, what: 'unblocked', problem: 'import', reason: `${of.length} good ${of.length === 1 ? 'copy' : 'copies'} blocked by mistake` })
+          const episodeIds = [...new Set(of.flatMap((b) => b.episodeIds ?? []).filter(positiveId))].slice(0, 300)
+          const command = kind === 'movie' ? { name: 'MoviesSearch', movieIds: [of[0]!.movieId] } : episodeIds.length ? { name: 'EpisodeSearch', episodeIds: await this.missing(svc, api, episodeIds) } : null
+          if (command && (!('episodeIds' in command) || command.episodeIds!.length)) this.searches.push({ app, api, svc, command, attempts: 0 })
+          log.info(`${key}: allowed ${of.length} good release${of.length === 1 ? '' : 's'} again that had been blocked for their name`)
+        }
+      }
+      this.saved.healed = true
+      return true
+    } catch (e) {
+      log.debug(`couldn't check for wrongly blocked releases yet (${(e as Error).message})`)
+      return false
+    }
+  }
+
+  /** Of these episodes, the ones the library doesn't have. */
+  private async missing(svc: Endpoint, api: string, ids: number[]): Promise<number[]> {
+    const eps = await this.call<{ id?: number; hasFile?: boolean; monitored?: boolean }[]>(svc, api, 'GET', `/episode?${ids.map((id) => `episodeIds=${id}`).join('&')}`)
+    return (Array.isArray(eps) ? eps : []).filter((e) => positiveId(e?.id) && !e.hasFile && e.monitored !== false).map((e) => e.id!)
   }
 
   /** Take the download out (of the app and the download client) and, for a swap, never pick that
@@ -475,25 +633,27 @@ export class DownloadRescue {
   }
 }
 
-export function registerDownloadRescue(router: Router, deps: { settings: SettingsStore; auth: Auth }): DownloadRescue {
+export function registerDownloadRescue(router: Router, deps: { settings: SettingsStore; auth: Auth }): DownloadRescue & { looking: KeepLooking } {
   const { settings, auth } = deps
-  const rescue = new DownloadRescue(settings)
+  const rescue = Object.assign(new DownloadRescue(settings), { looking: new KeepLooking(settings) })
+  const status = async () => ({ ...rescue.status(), ...rescue.looking.status(), ...(await rescue.preference()) })
 
   // Anyone signed in: the Downloads page shows what Finesse is doing about a stuck download.
   router.get('/api/downloads/auto', async ({ req, res }) => {
     await auth.requireUser(req)
-    sendJson(res, 200, { ...rescue.status(), ...(await rescue.preference()) })
+    sendJson(res, 200, await status())
   })
 
   router.put('/api/downloads/auto', async ({ req, res }) => {
     await auth.requireAdmin(req)
-    const body = await readJson<{ enabled?: unknown; prefer?: unknown; stalledMinutes?: unknown } | null>(req, 4096)
+    const body = await readJson<{ enabled?: unknown; prefer?: unknown; stalledMinutes?: unknown; keepLooking?: unknown } | null>(req, 4096)
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'Send download settings as an object')
     const mins = body.stalledMinutes
     if (mins !== undefined && !(typeof mins === 'number' && Number.isFinite(mins) && mins >= STALLED_MINUTES_RANGE[0] && mins <= STALLED_MINUTES_RANGE[1])) {
       throw new ApiError(400, `The wait is between ${STALLED_MINUTES_RANGE[0]} minutes and ${STALLED_MINUTES_RANGE[1] / 60} hours`)
     }
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new ApiError(400, 'enabled is on or off')
+    if (body.keepLooking !== undefined && typeof body.keepLooking !== 'boolean') throw new ApiError(400, 'keepLooking is on or off')
     if (body.prefer !== undefined && body.prefer !== 'usenet' && body.prefer !== 'torrent') throw new ApiError(400, 'prefer is usenet or torrent')
     if (body.prefer) {
       try {
@@ -503,24 +663,25 @@ export function registerDownloadRescue(router: Router, deps: { settings: Setting
         throw new ApiError(502, 'Couldn’t change that in the download apps. Check they’re running (Settings → Server), then try again.')
       }
     }
-    if (typeof body.enabled === 'boolean' || body.prefer || typeof mins === 'number') {
+    if (typeof body.enabled === 'boolean' || body.prefer || typeof mins === 'number' || typeof body.keepLooking === 'boolean') {
       settings.update((s) => {
         s.downloads = {
           ...(s.downloads ?? {}),
           ...(typeof body.enabled === 'boolean' ? { autoFix: body.enabled } : {}),
           ...(body.prefer ? { prefer: body.prefer as 'usenet' | 'torrent' } : {}),
           ...(typeof mins === 'number' ? { stalledMinutes: Math.round(mins) } : {}),
+          ...(typeof body.keepLooking === 'boolean' ? { keepLooking: body.keepLooking } : {}),
         }
       })
     }
-    sendJson(res, 200, { ...rescue.status(), ...(await rescue.preference()) })
+    sendJson(res, 200, await status())
   })
 
   // Check now (the page's own Retry does the work itself; this is for after changing a setting).
   router.post('/api/downloads/auto/check', async ({ req, res }) => {
     await auth.requireAdmin(req)
     await rescue.tick()
-    sendJson(res, 200, { ...rescue.status(), ...(await rescue.preference()) })
+    sendJson(res, 200, await status())
   })
 
   return rescue

@@ -125,7 +125,7 @@ export const ENTRIES: Entry[] = [
 
   // Downloads
   { section: 'downloads', label: 'Quality and languages (why a request finds nothing)', anchor: 'quality-rules', words: 'quality languages language english original foreign dub subtitles size big files remux 4k 1080p 720p profile nothing found rejected', when: (c) => Boolean(c.features.requests && (c.features.movies || c.features.shows)) },
-  { section: 'downloads', label: 'Automatic download rescue', anchor: 'download-rescue', words: 'stuck stalled slow dead torrent swap replace retry fix automatic rescue heal wait minutes', when: (c) => Boolean(c.features.requests) },
+  { section: 'downloads', label: 'Automatic download rescue', anchor: 'download-rescue', words: 'stuck stalled slow dead missing search again keep looking import name torrent swap replace retry fix automatic rescue heal wait minutes', when: (c) => Boolean(c.features.requests) },
   { section: 'downloads', label: 'Quality and folders for requests', anchor: 'request-defaults', words: 'quality profile root folder radarr sonarr lidarr 4k 1080p requests', when: (c) => Boolean(c.features.requests) },
   { section: 'downloads', label: 'Usenet, torrents, VPN and access from outside', anchor: 'system-setup-change', words: 'usenet torrents vpn tailscale cloudflare remote access setup change', when: system },
 

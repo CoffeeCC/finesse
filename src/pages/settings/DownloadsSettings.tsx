@@ -164,6 +164,8 @@ const WAITS = [15, 30, 60, 120, 240, 480, 1440]
 const waitLabel = (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : m % 60 === 0 ? `${m / 60} hours` : `${Math.floor(m / 60)} h ${m % 60} min`)
 
 const WHAT: Record<RescueEvent['what'], { label: string; tone: string }> = {
+  filed: { label: 'Added to your library', tone: 'text-emerald-300' },
+  unblocked: { label: 'Allowed again', tone: 'text-emerald-300' },
   swapped: { label: 'Swapped for another release', tone: 'text-emerald-300' },
   dropped: { label: 'Removed (not needed any more)', tone: 'text-ink-200' },
   'gave-up': { label: 'Left for you', tone: 'text-amber-200' },
@@ -183,7 +185,8 @@ function ago(iso: string | null | undefined): string {
 
 function due(w: RescueWatch, on: boolean): string {
   if (w.action === 'report') return 'Needs a person: Finesse won’t touch it'
-  if (w.exhausted) return 'Swapped 3 times today: left for tomorrow'
+  if (w.action === 'file') return 'Being added to your library'
+  if (w.exhausted) return w.swaps >= 3 ? 'Swapped 3 times today: left for tomorrow' : 'Kept coming back wrong: left for you'
   if (!on) return 'Automatic rescue is off'
   const t = w.dueAt ? Date.parse(w.dueAt) : NaN
   if (!Number.isFinite(t)) return 'Next check'
@@ -215,7 +218,7 @@ export function DownloadRescue() {
     },
     onSuccess: (out, v) => {
       qc.setQueryData(key, out)
-      toast(v.enabled === false ? 'Automatic rescue is off: stuck downloads wait for you' : v.enabled ? 'Finesse rescues stuck downloads again' : 'Saved')
+      toast(v.keepLooking === false ? 'Finesse won’t search again by itself' : v.keepLooking ? 'Finesse keeps looking for what’s missing' : v.enabled === false ? 'Automatic rescue is off: stuck downloads wait for you' : v.enabled ? 'Finesse rescues stuck downloads again' : 'Saved')
     },
     onError: (e, _v, ctx) => {
       if (ctx?.before !== undefined) qc.setQueryData(key, ctx.before)
@@ -269,8 +272,8 @@ export function DownloadRescue() {
           <span>
             <span className="block text-sm font-semibold text-white">Rescue stuck downloads automatically</span>
             <span className="mt-0.5 block text-[13px] leading-snug text-ink-400">
-              When a download stalls, Finesse drops it, keeps that release from coming back and grabs another one. At most {st.maxSwaps} times a day per title; anything it
-              can’t fix waits for you under Downloading.
+              A finished download that’s only stuck over its name is checked and added to your library. One that stalls or fails is dropped for another release, at most{' '}
+              {st.maxSwaps} times a day per title. Anything Finesse can’t fix waits for you under Downloading.
             </span>
           </span>
           <span className={`shrink-0 h-7 w-12 rounded-full p-1 transition-colors ${on ? 'bg-accent-fill' : 'bg-ink-700'}`} aria-hidden>
@@ -308,6 +311,28 @@ export function DownloadRescue() {
             )}
           </div>
         </fieldset>
+
+        {st.keepLooking !== undefined && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={st.keepLooking}
+            onClick={() => change.mutate({ keepLooking: !st.keepLooking })}
+            disabled={change.isPending}
+            className="w-full flex items-center justify-between gap-4 py-4 text-left disabled:cursor-wait"
+          >
+            <span>
+              <span className="block text-sm font-semibold text-white">Keep looking for what’s missing</span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-ink-400">
+                When a request finds nothing, Finesse searches again after a few days, then less and less often. One title at a time, so your search sites aren’t flooded.
+                {st.looked?.[0] ? ` Last: ${st.looked[0].title}, ${ago(st.looked[0].at)}.` : ''}
+              </span>
+            </span>
+            <span className={`shrink-0 h-7 w-12 rounded-full p-1 transition-colors ${st.keepLooking ? 'bg-accent-fill' : 'bg-ink-700'}`} aria-hidden>
+              <span className={`block h-5 w-5 rounded-full bg-white transition-transform ${st.keepLooking ? 'translate-x-5' : ''}`} />
+            </span>
+          </button>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
           <p className="text-[13px] text-ink-400">{st.lastRun ? `Last looked ${ago(st.lastRun)}` : 'Hasn’t looked yet: it checks every few minutes'}</p>

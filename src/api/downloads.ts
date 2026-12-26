@@ -12,7 +12,7 @@ export interface RescueWatch {
   key: string
   title: string
   problem: RescueProblem
-  action: 'swap' | 'drop' | 'report'
+  action: 'file' | 'swap' | 'drop' | 'report'
   reason: string
   /** When Finesse acts, if it will. */
   dueAt?: string
@@ -24,7 +24,7 @@ export interface RescueEvent {
   at: string
   key: string
   title: string
-  what: 'swapped' | 'dropped' | 'gave-up'
+  what: 'filed' | 'swapped' | 'dropped' | 'gave-up' | 'unblocked'
   problem: RescueProblem
   reason: string
   via?: string

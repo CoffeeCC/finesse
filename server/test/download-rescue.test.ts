@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import { after, before, test } from 'node:test'
-import { DownloadRescue, MAX_SWAPS, NO_PROGRESS_MS, diagnose, type QueueRecord } from '../src/downloadRescue.ts'
+import { DownloadRescue, MAX_SWAPS, MAX_SWAPS_LONG, NO_PROGRESS_MS, diagnose, type QueueRecord } from '../src/downloadRescue.ts'
 import { listen } from './helpers.ts'
 import { call, fakeJellyfin, finesse } from './peers.ts'
 
@@ -59,6 +59,7 @@ test('a torrent that hasn’t moved for hours counts as stuck, a Usenet one does
 let sonarr: {
   url: string; server: Server; queue: QueueRecord[]; calls: { method: string; url: string; body: unknown }[]
   delay: Record<string, unknown>; malformedQueue: boolean; commandUnavailable: boolean
+  series: Record<string, unknown>; found: Record<string, unknown>[] | null; files: Record<string, unknown>[]; blocklist: Record<string, unknown>[]
 }
 let jf: Awaited<ReturnType<typeof fakeJellyfin>>
 let F: Awaited<ReturnType<typeof finesse>>
@@ -69,6 +70,7 @@ before(async () => {
     queue: [] as QueueRecord[], calls: [] as { method: string; url: string; body: unknown }[],
     delay: { id: 1, enableUsenet: true, enableTorrent: true, preferredProtocol: 'usenet', tags: [] } as Record<string, unknown>,
     malformedQueue: false, commandUnavailable: false,
+    series: {} as Record<string, unknown>, found: [] as Record<string, unknown>[] | null, files: [] as Record<string, unknown>[], blocklist: [] as Record<string, unknown>[],
   }
   const server = createServer(async (req, res) => {
     let raw = ''
@@ -78,10 +80,16 @@ before(async () => {
     if (req.method !== 'GET') state.calls.push({ method: req.method!, url, body })
     if (url.startsWith('/api/v3/queue?') && state.malformedQueue) return void res.end('{')
     if (url === '/api/v3/command' && state.commandUnavailable) return void res.writeHead(503).end()
+    if (url.startsWith('/api/v3/series/lookup') && !state.found) return void res.writeHead(503).end()
     let out: unknown = {}
     if (url.startsWith('/api/v3/queue?')) out = { records: state.queue }
     else if (url.startsWith('/api/v3/queue/bulk')) state.queue = state.queue.filter((r) => !(body.ids as number[]).includes(r.id!))
     else if (url === '/api/v3/delayprofile') out = [state.delay]
+    else if (url.startsWith('/api/v3/series/lookup')) out = state.found
+    else if (/^\/api\/v3\/series\/\d+$/.test(url)) out = state.series
+    else if (url.startsWith('/api/v3/manualimport?')) out = state.files
+    else if (url.startsWith('/api/v3/blocklist?')) out = { records: state.blocklist }
+    else if (url.startsWith('/api/v3/episode?')) out = [...url.matchAll(/episodeIds=(\d+)/g)].map((m) => ({ id: Number(m[1]), hasFile: m[1] === '903', monitored: true }))
     else if (url === '/api/v3/delayprofile/1' && req.method === 'PUT') state.delay = body
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify(out))
@@ -271,4 +279,123 @@ test('a bad queue reply preserves its wait and a failed replacement search retri
   sonarr.commandUnavailable = false
   await fresh.tick(now + 2 * HOUR)
   assert.deepEqual(sonarr.calls.map((c) => c.method), ['DELETE', 'POST', 'POST'])
+})
+
+// ---------- Finished, but the app doesn't know it by that name ----------
+
+const BY_ID_TEXT = 'Found matching series via grab history, but release was matched to series by ID. Automatic import is not possible. See the FAQ for details.'
+const HP = { id: 230, title: 'Harry Potter', tvdbId: 433637, year: 2026, alternateTitles: [] }
+const named = (id: number, title = 'Harry.Potter.and.the.Philosophers.Stone.S01E01.1080p.AMZN.WEB-DL-GORiOT'): QueueRecord => ({
+  id, downloadId: `sab${id}`, protocol: 'usenet', status: 'completed', trackedDownloadStatus: 'warning', trackedDownloadState: 'importBlocked', seriesId: 230, episodeId: 901, sizeleft: 0, title, statusMessages: [{ title, messages: [BY_ID_TEXT] }],
+})
+const file = (over: Record<string, unknown> = {}) => ({ path: '/data/Downloads/complete/hp/hp.mkv', folderName: 'hp', series: { id: 230 }, episodes: [{ id: 901 }], quality: { quality: { id: 3 } }, languages: [{ id: 1 }], releaseGroup: 'GORiOT', indexerFlags: 0, releaseType: 'singleEpisode', rejections: [], ...over })
+const quiet = () => { sonarr.calls.length = 0; sonarr.series = HP; sonarr.found = [HP]; sonarr.files = [file()] }
+
+test('a good download with another of the show’s names is filed, not thrown away', async () => {
+  quiet()
+  const r = new DownloadRescue(F.settings)
+  sonarr.queue = [named(60)]
+  const t0 = Date.now() + 1000 * HOUR
+  await r.tick(t0)
+  assert.equal(sonarr.calls.length, 1)
+  assert.equal(sonarr.calls[0]!.url, '/api/v3/command')
+  const body = sonarr.calls[0]!.body as { name: string; importMode: string; files: Record<string, unknown>[] }
+  assert.deepEqual([body.name, body.importMode, body.files.length], ['ManualImport', 'auto', 1])
+  assert.deepEqual([body.files[0]!.seriesId, body.files[0]!.episodeIds, body.files[0]!.downloadId, body.files[0]!.path], [230, [901], 'sab60', '/data/Downloads/complete/hp/hp.mkv'])
+  assert.deepEqual([r.status().log[0]!.what, r.status().log[0]!.key], ['filed', 'series-230'])
+  // It's still copying: nothing is done twice.
+  await r.tick(t0 + 5 * 60_000)
+  assert.equal(sonarr.calls.length, 1)
+  sonarr.queue = []
+  await r.tick(t0 + 10 * 60_000)
+  assert.equal(r.status().watching.length, 0)
+})
+
+test('filing that doesn’t work is tried once more, then left for a person, never deleted', async () => {
+  quiet()
+  const r = new DownloadRescue(F.settings)
+  sonarr.queue = [named(61)]
+  let now = Date.now() + 1100 * HOUR
+  for (let i = 0; i < 40; i++) { await r.tick(now); now += HOUR }
+  assert.equal(sonarr.calls.filter((c) => c.method === 'DELETE').length, 0)
+  assert.equal(sonarr.calls.length, 2)
+  assert.deepEqual([r.status().watching[0]!.problem, r.status().watching[0]!.action], ['needs-person', 'report'])
+  sonarr.queue = []
+})
+
+test('another show that came under this one’s id is swapped as before', async () => {
+  quiet()
+  sonarr.found = [{ title: 'Potter Puppet Pals', tvdbId: 5, year: 2003 }]
+  const r = new DownloadRescue(F.settings)
+  sonarr.queue = [named(62, 'Potter.Puppet.Pals.S01E01.1080p')]
+  const t0 = Date.now() + 1300 * HOUR
+  await r.tick(t0)
+  assert.equal(sonarr.calls.length, 0)
+  await r.tick(t0 + HOUR + 1)
+  assert.match(sonarr.calls[0]!.url, /queue\/bulk\?removeFromClient=true&blocklist=true/)
+})
+
+test('with the show database down it’s kept, and filed when it answers', async () => {
+  quiet()
+  sonarr.found = null
+  const r = new DownloadRescue(F.settings)
+  sonarr.queue = [named(63)]
+  const t0 = Date.now() + 1400 * HOUR
+  await r.tick(t0)
+  await r.tick(t0 + 3 * HOUR)
+  assert.equal(sonarr.calls.length, 0)
+  sonarr.found = [HP]
+  await r.tick(t0 + 4 * HOUR)
+  assert.equal((sonarr.calls[0]!.body as { name: string }).name, 'ManualImport')
+  sonarr.queue = []
+})
+
+test('a file the app has another reason to refuse, or for another episode, isn’t forced in', async () => {
+  for (const bad of [file({ rejections: [{ reason: 'Sample' }] }), file({ episodes: [{ id: 555 }] }), file({ series: { id: 4 } }), file({ episodes: [] })]) {
+    quiet()
+    sonarr.files = [bad]
+    sonarr.queue = [named(64)]
+    await new DownloadRescue(F.settings).tick(Date.now() + 1500 * HOUR)
+    assert.equal(sonarr.calls.length, 0)
+  }
+  sonarr.queue = []
+})
+
+test(`a title that keeps coming back wrong stops after ${MAX_SWAPS_LONG} swaps in two weeks`, async () => {
+  sonarr.calls.length = 0
+  const r = new DownloadRescue(F.settings)
+  let now = Date.now() + 3000 * HOUR
+  for (let i = 0; i < 12 * 24; i++) {
+    sonarr.queue = [{ ...stalled(2000 + sonarr.calls.length, 700), seriesId: 77 }]
+    await r.tick(now)
+    now += HOUR
+  }
+  assert.equal(sonarr.calls.filter((c) => c.method === 'DELETE').length, MAX_SWAPS_LONG)
+  sonarr.queue = []
+})
+
+test('copies the last version blocked for their name are allowed again, once, and searched for', async () => {
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const at = new Date().toISOString()
+  const t = (n: number) => `The.Super.Dimension.Fortress.Macross.1982.S01E${n}.1080p.BluRay.Dual-Audio`
+  writeFileSync(join(F.settings.paths.configDir, 'download-rescue.json'), JSON.stringify({ swaps: { 'series-106': [Date.now()] }, log: [{ at, key: 'series-106', title: t(36), what: 'swapped', problem: 'import', reason: BY_ID_TEXT }] }))
+  sonarr.calls.length = 0
+  sonarr.queue = []
+  sonarr.blocklist = [
+    { id: 1, seriesId: 106, episodeIds: [901], sourceTitle: t(36) },
+    { id: 2, seriesId: 106, episodeIds: [902], sourceTitle: t(12) },
+    { id: 3, seriesId: 106, episodeIds: [903], sourceTitle: t(13) },
+    { id: 4, seriesId: 106, episodeIds: [904], sourceTitle: 'Macross.S01E04.CAM-BAD' },
+    { id: 5, seriesId: 9, episodeIds: [905], sourceTitle: t(36) },
+  ]
+  const r = new DownloadRescue(F.settings)
+  await r.tick(Date.now())
+  assert.match(sonarr.calls[0]!.url, /blocklist\/bulk/)
+  assert.deepEqual(sonarr.calls[0]!.body, { ids: [1, 2, 3] })
+  assert.deepEqual([r.status().log[0]!.what, r.status().log[0]!.reason], ['unblocked', '3 good copies blocked by mistake'])
+  await r.tick(Date.now() + HOUR)
+  assert.deepEqual(sonarr.calls[1]!.body, { name: 'EpisodeSearch', episodeIds: [901, 902] }, 'only what the library still misses')
+  await new DownloadRescue(F.settings).tick(Date.now() + 2 * HOUR)
+  assert.equal(sonarr.calls.length, 2, 'once is enough')
 })

@@ -40,7 +40,7 @@ import { registerRetro } from './retro/routes.ts'
 import { registerAlbumRequests } from './albumRequests.ts'
 import { checkConnections, type ConnCheck, type ConnReport } from './connections.ts'
 import { ConnectionRepairLoop, FixError } from './connectionFixes.ts'
-import { registerDownloadRescue, type DownloadRescue } from './downloadRescue.ts'
+import { registerDownloadRescue } from './downloadRescue.ts'
 import { libraryHealth, type LibraryHealth } from './libraryHealth.ts'
 import { GitHubReleases, registerWebUpdate, WebUpdater } from './update.ts'
 
@@ -62,7 +62,7 @@ export interface AppDeps {
   /** More rows for Connected apps (the system plugin adds Jellyfin's video conversion). */
   connectionChecks?: ((refresh: boolean) => Promise<ConnCheck | null>)[]
   connectionRepairs?: ConnectionRepairLoop
-  downloadRescue?: DownloadRescue
+  downloadRescue?: ReturnType<typeof registerDownloadRescue>
 }
 
 /** Hook for later phases (setup, stack, system) to add routes. */

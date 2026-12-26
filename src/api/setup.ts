@@ -719,7 +719,7 @@ export interface RescueEvent {
   /** `movie-12`, `series-4`, `artist-9`: the download queue's keys. */
   key: string
   title: string
-  what: 'swapped' | 'dropped' | 'gave-up'
+  what: 'filed' | 'swapped' | 'dropped' | 'gave-up' | 'unblocked'
   problem: RescueProblem
   reason: string
   via?: string
@@ -730,7 +730,7 @@ export interface RescueWatch {
   key: string
   title: string
   problem: RescueProblem
-  action: 'swap' | 'drop' | 'report'
+  action: 'file' | 'swap' | 'drop' | 'report'
   reason: string
   dueAt?: string
   swaps: number
@@ -747,6 +747,9 @@ export interface RescueStatus {
   prefer: 'usenet' | 'torrent' | null
   /** Both a Usenet and a torrent downloader are set up (so "prefer" means something). */
   both: boolean
+  /** Search again now and then for what's still missing (server/src/keepLooking.ts). Not on servers before 3.3.1. */
+  keepLooking?: boolean
+  looked?: { at: string; key: string; title: string }[]
 }
 
 /** The server's range for the stalled wait (minutes). */
@@ -762,7 +765,7 @@ export const downloadRescueApi = {
       throw e
     }
   },
-  set: (change: { enabled?: boolean; stalledMinutes?: number; prefer?: 'usenet' | 'torrent' }) => call<RescueStatus>('PUT', '/api/downloads/auto', change),
+  set: (change: { enabled?: boolean; stalledMinutes?: number; prefer?: 'usenet' | 'torrent'; keepLooking?: boolean }) => call<RescueStatus>('PUT', '/api/downloads/auto', change),
   check: () => call<RescueStatus>('POST', '/api/downloads/auto/check', undefined, { timeoutMs: 60000 }),
 }
 
