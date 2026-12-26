@@ -52,6 +52,21 @@ test('a remake is told apart by its year', async () => {
   assert.equal(await sameTitle('Battlestar.Galactica.S01E01.1080p', { title: 'Battlestar Galactica', id: 73545, year: 2004 }, both), 'no')
 })
 
+test('a movie edition is looked up with its year when the name alone finds nothing', async () => {
+  const SW: Titled = { title: 'Star Wars', id: 11, year: 1977 }
+  const release = 'Star.Wars.A.New.Hope.Despecialized.1977.1080p.BluRay.x264-GRP'
+  const asked: string[] = []
+  const withYear = async (term: string) => { asked.push(term); return /1977/.test(term) ? [SW] : [] }
+  assert.equal(await sameTitle(release, SW, withYear), 'yes')
+  assert.deepEqual(asked, ['Star Wars A New Hope Despecialized', 'Star Wars A New Hope Despecialized 1977'])
+  // No answer either way: our title and our year are enough, one of them isn't.
+  assert.equal(await sameTitle(release, SW, answers()), 'yes')
+  assert.equal(await sameTitle('Star.Wars.Holiday.Something.1978.1080p', SW, answers()), 'unsure')
+  assert.equal(await sameTitle('It.Lives.Again.2017.1080p', { title: 'It', id: 346364, year: 2017 }, answers()), 'unsure')
+  // The year finds the other film.
+  assert.equal(await sameTitle('Star.Wars.The.Last.Jedi.2017.1080p', SW, async (t) => (/2017/.test(t) ? [{ title: 'Star Wars: The Last Jedi', id: 181808, year: 2017 }] : [])), 'no')
+})
+
 test('no answer from the database is not a no', async () => {
   assert.equal(await sameTitle('Harry.Potter.and.the.Philosophers.Stone.S01E01.1080p', HP, async () => { throw new Error('down') }), 'unsure')
   assert.equal(await sameTitle('Harry.Potter.and.the.Philosophers.Stone.S01E01.1080p', HP, answers()), 'unsure')

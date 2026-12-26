@@ -56,11 +56,19 @@ export async function sameTitle(release: string, ours: Titled, lookup: (term: st
 
   let found: Titled[]
   try {
-    found = (await lookup(name)).filter((t) => t && typeof t.title === 'string' && Number.isInteger(t.id)).slice(0, 20)
+    const ask = async (term: string) => (await lookup(term)).filter((t) => t && typeof t.title === 'string' && Number.isInteger(t.id)).slice(0, 20)
+    found = await ask(name)
+    // An edition's own word ("Star Wars A New Hope Despecialized") finds nothing by itself; with the year it does.
+    if (!found.length && year !== undefined) found = await ask(`${name} ${year}`)
   } catch {
     return 'unsure'
   }
-  if (!found.length) return exact && !wrongYear ? 'yes' : 'unsure'
+  if (!found.length) {
+    if (exact && !wrongYear) return 'yes'
+    // Nothing else goes by this name, it has our whole title in it (more than one word: "It" is in
+    // half of all names), and the year is ours.
+    return year !== undefined && year === ours.year && names.some((n) => n.length > 1 && has(all, n)) ? 'yes' : 'unsure'
+  }
 
   // The longest title that's wholly in the name is the one it means: "Macross Frontier" is in
   // "Macross.Frontier.S01E01" and says more than "Macross" does.

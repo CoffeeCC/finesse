@@ -401,3 +401,46 @@ test('copies the last version blocked for their name are allowed again, once, an
   await new DownloadRescue(F.settings).tick(Date.now() + 2 * HOUR)
   assert.equal(sonarr.calls.length, 2, 'once is enough')
 })
+
+// ---------- Movies: the same, against a fake Radarr ----------
+
+test('a movie under another name is filed too; another movie under its id is swapped', async () => {
+  const movie = { id: 5, title: 'Star Wars', tmdbId: 11, year: 1977, alternateTitles: [] }
+  const queue: QueueRecord[] = []
+  const calls: { method: string; url: string; body: { name?: string; files?: Record<string, unknown>[]; movieIds?: number[] } | null }[] = []
+  const server = createServer(async (req, res) => {
+    let raw = ''
+    for await (const c of req) raw += c
+    const url = req.url ?? ''
+    if (req.method !== 'GET') calls.push({ method: req.method!, url, body: raw ? JSON.parse(raw) : null })
+    let out: unknown = {}
+    if (url.startsWith('/api/v3/queue?')) out = { records: queue }
+    else if (url.startsWith('/api/v3/movie/lookup')) out = /last/i.test(url) ? [{ title: 'Star Wars: The Last Jedi', tmdbId: 181808, year: 2017 }, movie] : [movie]
+    else if (url === '/api/v3/movie/5') out = movie
+    else if (url.startsWith('/api/v3/manualimport?')) out = [{ path: '/data/sw.mkv', folderName: 'sw', movie: { id: 5 }, quality: { quality: { id: 7 } }, languages: [{ id: 1 }], releaseGroup: 'LAB', rejections: [] }]
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(out))
+  })
+  const url = await listen(server)
+  const settings = { paths: F.settings.paths, get: () => ({ services: { radarr: { url, apiKey: 'k' } }, downloads: {} }) } as unknown as typeof F.settings
+  const row = (id: number, title: string): QueueRecord => ({
+    id, downloadId: `sab${id}`, protocol: 'usenet', status: 'completed', trackedDownloadStatus: 'warning', trackedDownloadState: 'importBlocked', movieId: 5, sizeleft: 0, title,
+    statusMessages: [{ title, messages: ['Found matching movie via grab history, but release was matched to movie by ID. Automatic import is not possible.'] }],
+  })
+  try {
+    const r = new DownloadRescue(settings)
+    const t0 = Date.now() + 5000 * HOUR
+    queue.push(row(1, 'Star.Wars.A.New.Hope.Despecialized.1977.1080p.BluRay.x264-LAB'))
+    await r.tick(t0)
+    assert.deepEqual([calls.length, calls[0]!.body?.name, calls[0]!.body?.files?.[0]?.movieId, calls[0]!.body?.files?.[0]?.path], [1, 'ManualImport', 5, '/data/sw.mkv'])
+    queue.splice(0, 1, row(2, 'Star.Wars.The.Last.Jedi.2017.1080p.BluRay.x264-LAB'))
+    await r.tick(t0 + HOUR)
+    assert.equal(calls.length, 1)
+    await r.tick(t0 + 2 * HOUR + 1)
+    assert.match(calls[1]!.url, /queue\/bulk\?removeFromClient=true&blocklist=true/)
+    assert.deepEqual([calls[2]!.body?.name, calls[2]!.body?.movieIds], ['MoviesSearch', [5]])
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+})
