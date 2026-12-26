@@ -1,6 +1,7 @@
 import type { JfAuthResult, JfItem, JfItemsResult, JfPlaybackInfo } from './types'
 import { deviceNameFor } from '../lib/deviceName'
 import { getPrefs } from '../lib/settings'
+import { IS_TV } from '../lib/device'
 import { buildDeviceProfile as buildMediaProfile } from '../lib/mediaCaps'
 import { peerBase, peerOf, tagAnswer, untag } from '../lib/peers'
 import { CONTENT_BASE } from '../lib/contentOrigin'
@@ -1199,12 +1200,16 @@ export function splashscreenUrl(server: string): string {
 }
 
 /** Best primary (poster) image for an item, falling back to series art for episodes. */
+/** How wide a card's poster is fetched. A TV decodes every one on a small chip, so it gets the size
+ *  its cards are drawn at (about 180 layout px at the chosen zoom), not a retina screen's. */
+const POSTER_WIDTH = IS_TV ? Math.max(240, Math.min(480, Math.ceil((getPrefs().uiScale * 210) / 80) * 80)) : 480
+
 export function posterUrl(item: {
   Id: string
   ImageTags?: Record<string, string>
   SeriesId?: string
   SeriesPrimaryImageTag?: string
-}, maxWidth = 480): string | null {
+}, maxWidth = POSTER_WIDTH): string | null {
   if (item.ImageTags?.Primary) {
     return imageUrl(item.Id, 'Primary', { maxWidth, tag: item.ImageTags.Primary })
   }

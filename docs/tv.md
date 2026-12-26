@@ -73,6 +73,7 @@ says the `.ipk` itself changed.
 
 - **Arrows** move, **OK** selects, **Back** goes back.
 - On Home, the big picture at the top follows whatever you're on.
+- Far down Home or a library, **Back** first takes you to the top. Press it again to leave.
 - In the player, **Left** and **Right** skip 10 seconds. Hold them to skip further, faster.
   **OK** pauses. **Up** or **Down** shows the controls, including audio and subtitles.
 

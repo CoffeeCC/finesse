@@ -51,6 +51,7 @@ runs the same, plus the TV build.
 | `src/lib/finesseServer.ts` | Discovery (`/api/finesse`): bundled Jellyfin, setup state, features, public URL |
 | `src/lib/contentOrigin.ts` | The Finesse server's base URL (web: `/finesse/`; TV: the address the person connected to) |
 | `src/lib/spatialNav.ts` | D-pad navigation for TVs |
+| `src/lib/screen.ts` | Screen, rect and layout pixels: they differ when the UI is zoomed (the TV is, at 130%). Measure and place through here. |
 | `src/lib/gamepad.ts` | Game controllers: polled on a timer, turned into the same keys the TV remote sends (arrows, Enter, Escape), plus Y search, Menu quick menu, LB/RB tabs |
 | `src/components/os/` | The 2.0 home on phones and computers: `NowStage` (the stage, the Now row, the live line), `now.ts` (what's "now": resume, next up, other rooms, games, friends, new), `QuickMenu`. TVs get the same home through `html.tv` rules in `index.css` (fixed sizes, no blur). |
 | `src/pages/setup/` | The setup wizard |
@@ -58,6 +59,7 @@ runs the same, plus the TV build.
 | `server/src/app.ts` | Assembles the HTTP server; `main.ts` starts it with the setup + system plugins |
 | `server/src/services.ts` | `/arr/*`, `/games/*`, `/jellyfin` proxies |
 | `server/src/invites.ts`, `update.ts`, `email.ts` | Invites, web/app updates, SMTP |
+| `server/src/downloadRescue.ts`, `sameTitle.ts`, `keepLooking.ts` | Downloads that look after themselves: stuck ones are filed, swapped or cleared; missing titles are searched again now and then |
 | `server/src/streaming.ts` | Game streaming: Finesse in front of Wolf (`WOLF_SOCKET`): lists apps, pairs and removes Moonlight devices. Nothing else of Wolf's API passes through. |
 | `server/src/emulators.ts` | Emulators as Wolf apps (PCSX2, Dolphin, RPCS3, Cemu, Ryujinx/Eden, ES-DE): the catalog, the app each becomes (folders by path, saves per Wolf profile), the readiness check by file name. `streaming.ts` syncs them into Wolf's profiles and starts a RomM game in an open session. |
 | `server/src/play.ts`, `src/pages/StreamPlayPage.tsx` | Browser play (Beta): a Selkies container per game session on Finesse's network, proxied at `/play/<id>/` (page + WebSocket) behind the owner's sign-in (cookie `finesse_play_token`), removed when idle. |
@@ -81,7 +83,8 @@ runs the same, plus the TV build.
   (no enums, no parameter properties).
 - **The LG CX runs Chromium 68.** Vite lowers modern JavaScript for the TV build, but not CSS.
   Don't use CSS features Chromium 68 lacks unless `webos/downlevel-css.mjs` rewrites them.
-  Use `--vh`/`--vw`, not raw `vh`/`vw`, because the TV zooms the UI. Test TV changes with
+  `env()`, `min()`, `max()` and `clamp()` are newer than that too: a declaration using one is dropped
+  whole. Use `--vh`/`--vw`, not raw `vh`/`vw`, because the TV zooms the UI. Test TV changes with
   `npm run build:webos`.
 - **Secrets never reach the browser.** The server adds API keys to proxied requests. Never
   send a key in a response, and never log one (`logger` callers log names, not values).

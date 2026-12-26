@@ -111,6 +111,8 @@ export function useRouteMemory() {
     const spatial = inSpatialMode()
     let scrollDone = !saved
     let focusDone = !spatial
+    // A stand-in while the page's own starting point is still loading.
+    let standIn: HTMLElement | null = null
     let tries = 0
 
     const attempt = () => {
@@ -134,13 +136,18 @@ export function useRouteMemory() {
         // (series Play button, grid cards) a moment to show up first.
         if (!target && main && (!saved?.focus || tries > 12)) {
           target = main.querySelector<HTMLElement>('[data-autofocus]')
-          if (!target && tries > 8) target = firstFocusable(main)
+          // Still filling in (skeletons on show): a library on a slow TV used to land on its
+          // "Surprise me" button because the posters weren't there after half a second.
+          if (!target && !standIn && tries > (main.querySelector('.shimmer, [aria-busy="true"]') ? 40 : 8)) {
+            standIn = firstFocusable(main)
+            standIn?.focus({ preventScroll: true })
+          }
         }
         if (target) {
           target.focus({ preventScroll: true })
           if (saved) target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
           focusDone = true
-        }
+        } else if (standIn && tries > 60) focusDone = true
       }
       // Nothing to focus yet (rows still loading over a slow link — the TV home
       // has no hero button to land on): keep looking a while longer, else the

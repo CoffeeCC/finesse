@@ -12,6 +12,7 @@ import { useArrQueue, useFriends, useLatest, useNextUp, useResume, useViews } fr
 import { formatRuntime, type JfItem } from '../../api/types'
 import { backdropBlurhash, blurhashAverageColor, primaryBlurhash } from '../../lib/blurhash'
 import { vividRgb } from '../../lib/accent'
+import { IS_TV } from '../../lib/device'
 import { useFinesse } from '../../lib/finesseServer'
 import { playChoice } from '../../lib/playChoice'
 import { episodeChip } from '../../lib/episodes'
@@ -68,6 +69,9 @@ function seriesLogo(item: JfItem): string | null {
 const left = (item: JfItem, pos: number) => (item.RunTimeTicks ? formatRuntime(item.RunTimeTicks - pos) : '')
 const episodeLabel = (item: JfItem) => episodeChip(item) || 'Episode'
 
+/** A tile is 356 px wide at most (300 on a TV, at its zoom). */
+const TILE_ART = IS_TV ? 480 : 720
+
 function watchEntry(item: JfItem, kind: 'resume' | 'next' | 'friend' | 'new', artWidth: number, extra: Partial<NowEntry> = {}): NowEntry {
   const isEp = item.Type === 'Episode'
   const pos = item.UserData?.PlaybackPositionTicks ?? 0
@@ -102,7 +106,7 @@ function watchEntry(item: JfItem, kind: 'resume' | 'next' | 'friend' | 'new', ar
     kicker,
     sub,
     art: backdropUrl(item, artWidth),
-    tileArt: isEp ? episodeThumbUrl(item, 720) ?? backdropUrl(item, 720) : backdropUrl(item, 720),
+    tileArt: isEp ? episodeThumbUrl(item, TILE_ART) ?? backdropUrl(item, TILE_ART) : backdropUrl(item, TILE_ART),
     logo: seriesLogo(item),
     tint: tintOf(item),
     pct,

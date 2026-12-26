@@ -17,6 +17,7 @@ import { pushBackHandler } from '../../lib/back'
 import { bytes, explainProblem, roughly, speed } from '../../lib/downloadProblems'
 import { useFinesse } from '../../lib/finesseServer'
 import { useOverlayFocus } from '../../lib/overlayFocus'
+import { IS_TV } from '../../lib/device'
 import { closeQuickMenu, useQuickMenuOpen } from '../../lib/quickMenu'
 import { shortVersion } from '../Update'
 import { useHouse } from './now'
@@ -103,6 +104,7 @@ function QuickActions({
       {topResume && (
         <Link
           to={`/play/${topResume.Id}`}
+          data-autofocus={IS_TV || undefined}
           className="group inline-flex min-w-0 max-w-full sm:max-w-[22rem] items-center gap-2.5 rounded-full border border-white/20 bg-white/[0.1] pl-1.5 pr-4 py-1 text-left hover:bg-white/[0.18] transition"
         >
           {resumeArt ? (
@@ -119,7 +121,7 @@ function QuickActions({
         </Link>
       )}
 
-      <button type="button" onClick={() => void pickSurprise()} disabled={picking} className={actionPill}>
+      <button type="button" onClick={() => void pickSurprise()} disabled={picking} data-autofocus={IS_TV || undefined} className={actionPill}>
         <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
           <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
         </svg>
@@ -608,7 +610,8 @@ export default function QuickMenu() {
           <button
             type="button"
             onClick={closeQuickMenu}
-            data-autofocus
+            // A remote starts on the first thing to do (Back closes the menu).
+            data-autofocus={!IS_TV || undefined}
             className="inline-flex h-10 items-center gap-2 rounded-full border border-white/20 bg-white/[0.08] px-4 text-[14px] font-semibold text-white hover:bg-white/[0.16] transition-colors"
           >
             Close

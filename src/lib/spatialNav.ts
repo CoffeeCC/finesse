@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { invalidateScreen, screenPerRectPx, viewHeight, viewWidth } from './screen'
 import { playNav } from './sound'
 
 // Arrow-key (D-pad) spatial navigation for TV-browser / remote use. It moves
@@ -116,36 +117,7 @@ function candidates(forceFresh = false): HTMLElement[] {
   return els
 }
 
-/** Screen (scroll / innerWidth) pixels per getBoundingClientRect pixel. The
- *  TV scales the UI with `zoom` on <html>; Chromium before ~128 (the LG CX runs
- *  68) reports rects unzoomed while scrolling and innerWidth stay in screen
- *  pixels, so a rect distance must be multiplied by the zoom to scroll it.
- *  Newer engines report both zoomed (factor 1). */
-let zoomCache: { key: string; k: number } | null = null
-
-/** Forget the cached factor (the window resized). */
-function invalidateZoom() {
-  zoomCache = null
-}
-
-function screenPerRectPx(): number {
-  // Read on every focus change and several times per key press; getComputedStyle there
-  // forced a style pass each time. The UI zoom is an inline style on <html>
-  // (lib/settings applyUiScale), so that string plus the window width says when to recompute.
-  const html = document.documentElement
-  const key = `${(html.style as unknown as Record<string, string>).zoom ?? ''}|${window.innerWidth}`
-  if (zoomCache && zoomCache.key === key) return zoomCache.k
-  const zoom = parseFloat(getComputedStyle(html).zoom || '1') || 1
-  let k = 1
-  if (zoom !== 1) {
-    const ratio = window.innerWidth / html.getBoundingClientRect().width
-    k = Math.abs(ratio - zoom) < 0.05 ? zoom : 1
-  }
-  zoomCache = { key, k }
-  return k
-}
-
-function bestInDirection(current: DOMRect, dir: Dir, els: HTMLElement[], currentEl: Element | null): HTMLElement | null {
+function bestInDirection(current: DOMRect, dir: Dir, els: HTMLElement[], currentEl: Element | null, alignedOnly = false): HTMLElement | null {
   const cx = current.left + current.width / 2
   const cy = current.top + current.height / 2
 
@@ -165,7 +137,7 @@ function bestInDirection(current: DOMRect, dir: Dir, els: HTMLElement[], current
   // the navbar skipped an album's Play/Shuffle for its first track.
   let nearest = Infinity
   const slack = Math.max(64, 0.75 * (dir === 'up' || dir === 'down' ? current.height : current.width))
-  const viewW = window.innerWidth / screenPerRectPx()
+  const viewW = viewWidth()
   const scored: { el: HTMLElement; r: DOMRect; primary: number; cross: number; overlap: number }[] = []
 
   for (const el of els) {
@@ -214,7 +186,8 @@ function bestInDirection(current: DOMRect, dir: Dir, els: HTMLElement[], current
     // Unaligned fallbacks must be on screen: at the end of a row, Right used to
     // jump to a card scrolled out of view in some other row.
     const onScreen = r.left + r.width / 2 >= 0 && r.left + r.width / 2 <= viewW
-    if (overlap > 4 && primary <= nearest + slack) {
+    // Sideways along a line, distance doesn't matter: Sort sits at the far end of the filters.
+    if (overlap > 4 && (alignedOnly || primary <= nearest + slack)) {
       // Aligned: nearest edge wins; centre alignment only breaks ties.
       const score = primary * 10 + cross
       if (score < bestScore) {
@@ -229,7 +202,7 @@ function bestInDirection(current: DOMRect, dir: Dir, els: HTMLElement[], current
       }
     }
   }
-  return best ?? bestFallback
+  return best ?? (alignedOnly ? null : bestFallback)
 }
 
 /** The best target from `from`, respecting layers: an open menu or dialog keeps
@@ -248,8 +221,19 @@ function pick(from: HTMLElement, dir: Dir, els: HTMLElement[]): HTMLElement | nu
     const below = header!.getBoundingClientRect().bottom
     return bestInDirection(rect, dir, els.filter((el) => !inHeader(el) && rectOf(el).bottom > below), from)
   }
+  // Sideways in a row of cards stays in the row: at its end, Right used to hop to whatever card of
+  // another row was further right. Something level with the row, beside it, still counts.
+  if (dir === 'left' || dir === 'right') {
+    const row = scrollerOf(from)
+    if (row) {
+      return bestInDirection(rect, dir, els.filter((el) => row.contains(el)), from, true)
+        ?? bestInDirection(rect, dir, els.filter((el) => !inHeader(el) && !row.contains(el) && !scrollerOf(el)), from, true)
+    }
+  }
   const content = els.filter((el) => !inHeader(el))
-  const next = bestInDirection(rect, dir, content, from)
+  // Sideways only ever reaches something level with where you are: past the last button of a line,
+  // Right used to drop onto a card further down the page.
+  const next = bestInDirection(rect, dir, content, from, dir === 'left' || dir === 'right')
   // Up reaches the navbar only once nothing on the page is above. (The library
   // grid keeps rows above the screen mounted — overscan — so there's always a
   // row to go to until the real top.)
@@ -332,7 +316,7 @@ function scrollIntoComfort(el: HTMLElement) {
   let vScroller: HTMLElement | null = el.parentElement
   while (vScroller && vScroller !== document.body && vScroller !== document.documentElement) {
     const oy = getComputedStyle(vScroller).overflowY
-    if ((oy === 'auto' || oy === 'scroll') && vScroller.scrollHeight > vScroller.clientHeight + 1) break
+    if (vScroller !== scroller && (oy === 'auto' || oy === 'scroll') && vScroller.scrollHeight > vScroller.clientHeight + 1) break
     vScroller = vScroller.parentElement
   }
   if (vScroller && vScroller !== document.body && vScroller !== document.documentElement) {
@@ -359,8 +343,24 @@ function scrollIntoComfort(el: HTMLElement) {
   }
   const r = el.getBoundingClientRect()
   const k = screenPerRectPx()
-  const viewH = window.innerHeight / k
+  const viewH = viewHeight()
   const margin = 28
+  // Anything that fits on the first screen shows the first screen: the page's title and filters
+  // come back with it instead of staying half under the bar.
+  if (window.scrollY > 0 && r.bottom + window.scrollY / k <= viewH - margin) {
+    window.scrollTo({ top: 0, behavior })
+    return
+  }
+  // A card brings its whole row, title included, not just itself with the title under the bar.
+  const row = scroller ? rowOf(el) : null
+  if (row) {
+    const s = row.getBoundingClientRect()
+    if (s.height <= viewH - top - 16) {
+      const by = s.top < top + 8 || s.bottom > viewH - 8 ? s.top - top - 16 : 0
+      if (Math.abs(by) > 1) window.scrollBy({ top: by * k, behavior })
+      return
+    }
+  }
   let dy = 0
   if (r.top < top + margin) {
     dy = (r.top - top - margin) * k
@@ -419,6 +419,22 @@ function dirFor(e: KeyboardEvent): Dir | null {
 }
 
 let lastNavAt = 0
+
+// Whether the arrow is being held: set by a press, cleared when it's let go.
+let held = false
+/** A held arrow's press that waited longer than this behind slow work is dropped. */
+const STALE_MS = 140
+
+/**
+ * Holding an arrow queues presses faster than a TV can draw them. Working through the queue kept
+ * the selection running on after the button was let go, so a held key's late presses are skipped.
+ * Separate taps always count, however late.
+ */
+function staleRepeat(e: KeyboardEvent): boolean {
+  const repeat = e.repeat || held
+  held = true
+  return repeat && e.timeStamp > 0 && performance.now() - e.timeStamp > STALE_MS
+}
 
 /** The open modal on top (the last one in the page, which renders above the others), if any. */
 export function topModal(): HTMLElement | null {
@@ -484,7 +500,7 @@ function navigate(e: KeyboardEvent) {
   const leanBack = __WEBOS__ || document.documentElement.dataset.navMode === 'spatial'
   if (leanBack) {
     const now = performance.now()
-    if (now - lastNavAt < 50) {
+    if (staleRepeat(e) || now - lastNavAt < 50) {
       e.preventDefault()
       return
     }
@@ -545,11 +561,13 @@ function navigate(e: KeyboardEvent) {
   if (!next) {
     // No focusable target this way. For up/down, gently nudge-scroll so off-screen
     // virtualized rows mount and become reachable on the next press without a huge jump.
-    if (dir === 'up' || dir === 'down') {
+    // Not under an open menu or dialog, or from the bar: the page behind stays put.
+    if ((dir === 'up' || dir === 'down') && !from?.closest('header, [role="menu"], [role="listbox"], [role="dialog"], [aria-modal="true"]')) {
       window.scrollBy({ top: (dir === 'down' ? 1 : -1) * window.innerHeight * 0.38, behavior: scrollBehavior() })
       invalidateNavCache()
-      e.preventDefault()
     }
+    // The browser's own arrow scrolling would move the page under the menu.
+    if (dir === 'up' || dir === 'down') e.preventDefault()
     return
   }
 
@@ -603,7 +621,7 @@ function rowOfFocused(el: HTMLElement): HTMLElement | null {
 
 /** The candidate in `pool` nearest the x position `cx`, preferring what's on screen. */
 function nearestX(pool: HTMLElement[], cx: number): HTMLElement {
-  const viewW = window.innerWidth / screenPerRectPx()
+  const viewW = viewWidth()
   const onScreen = pool.filter((el) => {
     const r = rectOf(el)
     return r.right > 0 && r.left < viewW
@@ -646,8 +664,7 @@ function jump(dir: 'up' | 'down') {
   const from = active && active !== document.body && els.includes(active) ? active : nearLastFocus(els) ?? els[0]
   const fr = rectOf(from)
   const cx = fr.left + fr.width / 2
-  const k = screenPerRectPx()
-  const viewH = window.innerHeight / k
+  const viewH = viewHeight()
   let next: HTMLElement | null = null
   const curRow = rowOfFocused(from)
   if (curRow) {
@@ -708,6 +725,28 @@ function jump(dir: 'up' | 'down') {
   playNav(next)
 }
 
+/**
+ * Back, deep in a long page (TV): up to its start first, as TV apps do, instead of leaving from
+ * forty rows down. True if it moved. The next Back leaves.
+ */
+export function backToTop(): boolean {
+  if (window.scrollY < window.innerHeight * 1.2) return false
+  window.scrollTo({ top: 0, behavior: 'auto' })
+  invalidateNavCache()
+  lastMove = null
+  let tries = 0
+  const land = () => {
+    // The first rows may have to mount again.
+    const el = document.querySelector<HTMLElement>('main [data-autofocus]')
+    if (el && isVisible(el)) {
+      el.focus({ preventScroll: true })
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    } else if (++tries < 20) window.setTimeout(land, 50)
+  }
+  land()
+  return true
+}
+
 /** What identifies a focusable across re-renders: its focus key, link, or label. */
 function sameThing(el: Element): string | null {
   const esc = (s: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : s.replace(/"/g, '\\"'))
@@ -761,14 +800,18 @@ export function useSpatialNavigation() {
     const scrollOpts: AddEventListenerOptions = { capture: true, passive: true }
     const onScroll = () => invalidateAfterScroll()
     const onResize = () => {
-      invalidateZoom()
+      invalidateScreen()
       invalidateNavCache()
     }
     // Pointer / programmatic focus counts too (Magic Remote clicks, routeMemory).
     const onFocusIn = (e: FocusEvent) => {
       if (e.target instanceof HTMLElement && e.target !== document.body) rememberFocus(e.target)
     }
+    const onKeyUp = () => {
+      held = false
+    }
     window.addEventListener('keydown', onKeyDown, opts)
+    window.addEventListener('keyup', onKeyUp, opts)
     window.addEventListener('focusin', onFocusIn, opts)
     window.addEventListener('focusout', keepFocusThroughRerenders, opts)
     // Any scroll (window or a horizontal row) can mount/unmount virtualized
@@ -778,6 +821,7 @@ export function useSpatialNavigation() {
     // Landing focus on each page (TV) is handled by lib/routeMemory.
     return () => {
       window.removeEventListener('keydown', onKeyDown, opts)
+      window.removeEventListener('keyup', onKeyUp, opts)
       window.removeEventListener('focusin', onFocusIn, opts)
       window.removeEventListener('focusout', keepFocusThroughRerenders, opts)
       window.removeEventListener('scroll', onScroll, scrollOpts)

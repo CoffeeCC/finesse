@@ -13,6 +13,7 @@ import { vividRgb } from '../lib/accent'
 import { isTypingTarget, pushBackHandler } from '../lib/back'
 import { useOverlayFocus } from '../lib/overlayFocus'
 import { IS_TV } from '../lib/device'
+import { layoutViewport } from '../lib/screen'
 import AudioVisualizer from './AudioVisualizer'
 import LyricVideo from './LyricVideo'
 import PixelVisualizer, { PIXEL_SCENES, type PixelScene } from './PixelVisualizer'
@@ -507,7 +508,7 @@ export default function NowPlaying() {
       }
     : undefined
 
-  const artMax = Math.round(wide ? Math.min(window.innerHeight * 0.5, 480) : Math.min(window.innerHeight * 0.44, 416))
+  const artMax = Math.round(wide ? Math.min(layoutViewport().height * 0.5, 480) : Math.min(layoutViewport().height * 0.44, 416))
   const artwork = (
     <div
       className="aspect-square w-full rounded-2xl overflow-hidden bg-white/10 ring-1 ring-white/10"

@@ -18,6 +18,7 @@
 // Off on the TV (old engine, and the SoC needs every frame) and for
 // reduced-motion users: navigation just happens.
 
+import { viewHeight, viewWidth } from './screen'
 import { IS_TV } from './device'
 import { reducedMotion } from './settings'
 
@@ -103,11 +104,11 @@ function clearNames() {
 
 function inViewport(el: HTMLElement): boolean {
   const r = el.getBoundingClientRect()
-  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewHeight() && r.right > 0 && r.left < viewWidth()
 }
 function inViewportRows(el: HTMLElement): boolean {
   const r = el.getBoundingClientRect()
-  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < viewHeight()
 }
 
 // A tap, click or key while a morph plays ends it on the spot (the page underneath is already

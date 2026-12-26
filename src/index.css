@@ -1383,27 +1383,26 @@ html.tv .os-tile::after { display: none; }
 html.tv .os-live .run,
 html.tv .os-eq > i,
 html.tv .os-stripes { animation: none !important; }
-html.tv .os-bd { transition: opacity 0.6s ease; transform: none; }
+html.tv .os-bd { transition: opacity 0.35s ease !important; transform: none; will-change: opacity; }
 html.tv .os-bd.on { animation: none; transform: none; }
 html.tv .os-bd.soft { filter: brightness(0.45) saturate(1.2); transform: scale(1.1); }
 html.tv .os-gen .sun { width: 540px; height: 540px; animation: none; filter: none; }
 html.tv .os-gen .floor { animation: none; }
 html.tv .os-title { font-size: 120px; }
 html.tv .os-logo { max-width: 560px; max-height: 130px; animation: none; }
-html.tv .os-hero > * { animation: os-rise-tv 0.45s ease-out both; }
-@keyframes os-rise-tv { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+html.tv .os-hero { max-width: none; }
 html.tv .os-btn { height: 60px; padding: 0 30px; font-size: 19px; }
-html.tv .os-btn.primary { animation: none; box-shadow: none; }
+html.tv .os-btn.primary { box-shadow: none; }
+html.tv .os-btn.primary::after { display: none; }
 html.tv .os-btn > * + * { margin-left: 10px; }
 html.tv .os-prog { width: 460px; }
 html.tv .os-kicker > * + * { margin-left: 12px; }
 html.tv .os-tile .cap small > * + * { margin-left: 6px; }
-html.tv .os-rail { padding: 18px var(--os-pad) 26px; margin-bottom: 0; }
+html.tv .os-rail { padding: 18px var(--os-pad) 18px; margin-bottom: 0; }
 html.tv .os-rail > * + * { margin-left: 24px; }
 html.tv .os-tile {
   width: 300px;
   height: 169px;
-  transition: transform 0.14s ease-out;
   box-shadow: none;
   -webkit-box-reflect: none;
   opacity: 0.78;
@@ -1411,15 +1410,13 @@ html.tv .os-tile {
 }
 /* Scale instead of resizing width/height so moving left/right never reflows or jumps the rail;
    zero-blur box-shadow follows border-radius cleanly on Chromium 68 (unlike outline). */
-html.tv .os-tile.on {
-  z-index: 2;
-  opacity: 1;
-  transform: scale(1.06);
-  outline: none !important;
-  box-shadow: 0 0 0 3px #08090e, 0 0 0 6px #f5f3ee !important;
-}
+html.tv .os-tile.on { z-index: 2; opacity: 1; transform: none; }
+/* The ring is for the remote's place only. The tile the stage is showing is just brighter:
+   ringed as well, the button above it and the tile both looked selected. */
 html.tv .os-tile:focus {
-  z-index: 2;
+  z-index: 3;
+  opacity: 1;
+  transform: scale(1.04);
   outline: none !important;
   box-shadow: 0 0 0 3px #08090e, 0 0 0 6px #f5f3ee !important;
 }
@@ -1452,4 +1449,34 @@ html.tv .os-name { height: 104px; }
 html.tv .os-title.long { font-size: 50px; }
 html.tv .os-actions { margin-top: 24px; }
 html.tv .os-prog-at { margin-top: 20px; }
-html.tv .os-rail-at { margin-top: 28px; padding-top: 14px; }
+html.tv .os-rail-at { margin-top: 24px; padding-top: 18px; }
+
+/* ---- The TV: one press, one repaint ----
+   Every transition and entrance below made the TV draw the page again for each of its frames, or
+   lift things into layers of their own and put them back, several times per press. The remote's
+   place shows at once instead, and only the stage's art still fades (it has its own layer). */
+html.tv *,
+html.tv *::before,
+html.tv *::after { transition: none !important; }
+html.tv .page-enter,
+html.tv .fade-in,
+html.tv .card-in,
+html.tv .hero-content-in,
+html.tv .letter-pop,
+html.tv .os-hero > *,
+html.tv .os-sheet-in,
+html.tv .os-fade-in,
+html.tv .os-ping,
+html.tv .group:focus-visible .tilt { animation: none !important; }
+html.tv .sheen::after,
+html.tv .spill-glow { display: none; }
+html.tv .tilt { transform-style: flat; }
+/* The bar keeps a layer of its own, so scrolling under it moves the page instead of redrawing it.
+   With no blur behind it, it's nearly solid once there's something to cover. */
+html.tv .vt-nav { will-change: transform; }
+html.tv .vt-nav.bg-ink-950\/55 { background-color: rgba(8, 9, 14, 0.96); }
+/* The wash stays at the top of the page and scrolls away with it: fixed behind everything, it
+   had to be blended under every poster again on each scroll. */
+html.tv .aurora { position: absolute; bottom: auto; height: calc(var(--vh) * 100); }
+/* Room above a row for the ring around a focused card (the row's scroller clips it). */
+html.tv .depth-row > .no-scrollbar { padding-top: 14px; margin-top: -14px; }

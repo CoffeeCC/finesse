@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CastError, getCastTargets, playOnSession } from '../api/client'
 import { waitForStart } from '../lib/transfer'
 import { useToast } from './Toast'
+import { layoutRect, layoutViewport } from '../lib/screen'
 import { pushBackHandler } from '../lib/back'
 import { setCastTarget } from '../lib/castTarget'
 import type { JfItem } from '../api/types'
@@ -91,12 +92,13 @@ export default function CastMenu({
   useLayoutEffect(() => {
     if (!open) return
     const place = () => {
-      const r = ref.current?.getBoundingClientRect()
-      if (!r) return
-      const width = Math.min(272, window.innerWidth - 24)
-      const left = Math.max(12, Math.min(r.right - width, window.innerWidth - width - 12))
-      const up = window.innerHeight - r.bottom < 260 && r.top > window.innerHeight - r.bottom
-      setPos(up ? { left, width, bottom: window.innerHeight - r.top + 10 } : { left, width, top: r.bottom + 10 })
+      if (!ref.current) return
+      const r = layoutRect(ref.current)
+      const view = layoutViewport()
+      const width = Math.min(272, view.width - 24)
+      const left = Math.max(12, Math.min(r.right - width, view.width - width - 12))
+      const up = view.height - r.bottom < 260 && r.top > view.height - r.bottom
+      setPos(up ? { left, width, bottom: view.height - r.top + 10 } : { left, width, top: r.bottom + 10 })
     }
     place()
     window.addEventListener('resize', place)

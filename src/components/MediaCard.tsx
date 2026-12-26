@@ -14,6 +14,7 @@ import {
   EMPTY_MANIFEST,
 } from '../lib/preview'
 import { useTvLazy } from '../lib/tvLazy'
+import { IS_TV } from '../lib/device'
 import { morphNavigate, posterMorphName } from '../lib/motion'
 import { formatRuntime } from '../api/types'
 import { playChoice } from '../lib/playChoice'
@@ -67,7 +68,8 @@ const MediaCard = memo(function MediaCard({
 
   const warmItem = useCallback(() => {
     window.clearTimeout(prefetchTimer.current)
-    prefetchTimer.current = window.setTimeout(() => prefetchItem(qc, linkId), 100)
+    // On a TV, only once you stop on it: fetching and parsing each title you pass slows the passing.
+    prefetchTimer.current = window.setTimeout(() => prefetchItem(qc, linkId), IS_TV ? 450 : 100)
   }, [qc, linkId])
 
   const cancelWarm = useCallback(() => {
@@ -89,14 +91,16 @@ const MediaCard = memo(function MediaCard({
   // opts out of both.
   const motionReduced = reducedMotion()
   const canHoverPreview = !__WEBOS__ && !motionReduced
-  const canFocusPreview = __WEBOS__ && !motionReduced
+  // Off unless asked for (Settings → Display): starting and dropping a video on every rest makes the
+  // next press wait for the TV's one decoder.
+  const canFocusPreview = __WEBOS__ && !motionReduced && getPrefs().focusPreviews
 
   // No clip for this title? Its scrub (trickplay) thumbnails or backdrop scenes flip by instead — Jellyfin makes those on any server.
   const thumbsOk = canHoverPreview && getPrefs().thumbPreviews && /^(Movie|Series|Episode|Video|MusicVideo)$/.test(item.Type) && !item.Id.startsWith('f-')
   const { data: manifest } = useClipManifest()
   const clipUrl =
     canHoverPreview || canFocusPreview
-      ? previewClipUrl(item.Id, getPrefs().previewQuality, manifest ?? EMPTY_MANIFEST)
+      ? previewClipUrl(item.Id, __WEBOS__ ? 'low' : getPrefs().previewQuality, manifest ?? EMPTY_MANIFEST)
       : null
 
   // Stop this card's preview (also the single-play lock's stop fn).
@@ -140,7 +144,7 @@ const MediaCard = memo(function MediaCard({
     hoverTimer.current = window.setTimeout(() => {
       claimPreview(stopPreview)
       setPreview(true)
-    }, 700)
+    }, 1200)
   }, [canFocusPreview, clipUrl, stopPreview])
 
   const onTvBlur = useCallback(() => {
@@ -312,6 +316,9 @@ const MediaCard = memo(function MediaCard({
 })
 export default MediaCard
 
+/** A wide tile is 320 layout px. */
+const WIDE_ART = IS_TV ? 480 : 640
+
 /** Where "play" should start for an item: its resume point, unless finished. */
 export function playHref(item: JfItem): string {
   return playChoice(item).href
@@ -331,10 +338,10 @@ export const WideCard = memo(function WideCard({
   const navigate = useNavigate()
   const isEp = item.Type === 'Episode'
   const img = isEp
-    ? episodeThumbUrl(item, 640)
+    ? episodeThumbUrl(item, WIDE_ART)
     : item.ImageTags?.Thumb
-      ? imageUrl(item.Id, 'Thumb', { maxWidth: 640, tag: item.ImageTags.Thumb })
-      : backdropUrl(item, 640)
+      ? imageUrl(item.Id, 'Thumb', { maxWidth: WIDE_ART, tag: item.ImageTags.Thumb })
+      : backdropUrl(item, WIDE_ART)
   const pct = progressPct(item)
   const pos = item.UserData?.PlaybackPositionTicks ?? 0
   const left =

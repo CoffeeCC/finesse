@@ -48,7 +48,7 @@ test('gap-y-* spaces the lines of a wrapping flex row, and yields to an own top 
   assert.match(out, /\.flex-wrap\.gap-y-2:not\(\[class\*=mt-\]\):not\(\[class\*=my-\]\)\{margin-top:calc\(calc\(var\(--spacing\) \* 2\) \* -1\)\}/)
   assert.match(out, /\.flex-wrap\.gap-y-2>:not\(\[class\*=mt-\]\):not\(\[class\*=my-\]\)\{margin-top:calc\(var\(--spacing\) \* 2\)\}/)
   // Column stacks keep their sibling fallback.
-  assert.match(out, /\.flex-col\.gap-y-2>\*\+\*/)
+  assert.match(out, /\.flex-col(?::not\([^)]*\))*\.gap-y-2>\*\+\*/)
 })
 
 test('group-open: survives as [open], without the states the TV can’t parse', async () => {
@@ -87,4 +87,44 @@ test('TV focus rings use rounded box-shadow instead of square outline and never 
   assert.match(out, /\.group:focus \.tilt,[^{]*\{transform:scale\(1\.04\);box-shadow:0 0 0 2px #08090e,0 0 0 5px var\(--color-accent-400,#7a8fd8\)!important\}/)
   // Hover rings only apply outside spatial D-pad mode so a parked pointer never draws a second ring.
   assert.match(out, /html:not\(\[data-nav-mode=spatial\]\) \.group:hover \.tilt/)
+})
+
+test('safe-area insets are zero on a TV: pages keep their room under the nav bar', async () => {
+  const { downlevelCss } = await load()
+  const out = downlevelCss(
+    '@layer utilities{.pt-a{padding-top:calc(4rem + env(safe-area-inset-top))}.r{right:max(.75rem,env(safe-area-inset-right))}.b{padding-bottom:env(safe-area-inset-bottom,12px)}}',
+  )
+  assert.doesNotMatch(out, /env\(/)
+  assert.doesNotMatch(out, /max\(/)
+  assert.match(out, /\.pt-a\{padding-top:(?:4rem|calc\(4rem \+ 0px\))\}/)
+  assert.match(out, /\.r\{right:\.75rem\}/)
+  assert.match(out, /\.b\{padding-bottom:0(?:px)?\}/)
+})
+
+test('inset with several values reaches the right sides', async () => {
+  const { downlevelCss } = await load()
+  assert.match(downlevelCss('.rank{inset:auto 0 0 0}'), /\.rank\{top:auto;bottom:0;left:0;right:0\}|\.rank\{top:auto;right:0;bottom:0;left:0\}/)
+  assert.match(downlevelCss('.x{inset:calc(var(--spacing) * 2) 1px}'), /top:calc\(var\(--spacing\) \* 2\)[^}]*right:1px|right:1px[^}]*top:calc\(var\(--spacing\) \* 2\)/)
+})
+
+test('filters that change how something reads work without empty var() fallbacks; blurs stay off', async () => {
+  const { downlevelCss } = await load()
+  const empty = 'filter:var(--tw-blur,) var(--tw-brightness,) var(--tw-invert,) var(--tw-drop-shadow,)'
+  const out = downlevelCss(`@layer utilities{.invert{--tw-invert:invert(100%);${empty}}.drop-shadow-lg{${empty}}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-numeric-spacing,)}}`)
+  assert.match(out, /\.invert\{[^}]*filter:var\(--tw-brightness,brightness\(1\)\)[^}]*var\(--tw-invert,invert\(0\)\)/)
+  assert.match(out, /font-variant-numeric:tabular-nums/)
+})
+
+test('a column that is a row on wider screens keeps the row’s gaps on the TV', async () => {
+  const { downlevelCss } = await load()
+  const out = downlevelCss('@layer utilities{.flex{display:flex}.gap-4{gap:16px}}')
+  const col = /([^{}]*)\{margin-top:16px;margin-left:0\}/.exec(out)?.[1] ?? ''
+  assert.match(col, /\.flex-col/)
+  for (const sel of col.split(/,(?![^(]*\))/)) assert.match(sel, /:not\(\[class\*="?\\?:flex-row"?\]\)/, sel)
+})
+
+test('cards without a poster inside show the remote’s place themselves', async () => {
+  const { downlevelCss } = await load()
+  const out = downlevelCss('.a{color:red}')
+  assert.match(out, /\.group\[class\*=rounded\]:focus:not\(\.own-focus\)[^{]*\{box-shadow:0 0 0 2px #08090e/)
 })

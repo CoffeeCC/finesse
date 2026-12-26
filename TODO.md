@@ -1,5 +1,37 @@
 # Finesse — TODO
 
+## Downloads that finish by themselves, and a TV app that keeps up — v3.3.1 (2026-12-26)
+
+**Downloads and requests**
+
+- **Finished downloads are no longer thrown away over their name.** A show often goes by several
+  names. When a finished download used another one, Sonarr or Radarr wasn't sure it was the right
+  title, and Finesse treated it as a bad copy: deleted it, blocked it and downloaded another, over
+  and over. Finesse now checks the name against the show database and adds it to your library.
+- **What was blocked by mistake is allowed again.** Once, after this update, Finesse clears those
+  blocks and fetches the episodes that are still missing.
+- **Requests that found nothing are searched again.** Sonarr and Radarr search once, then only
+  notice new posts. Finesse now looks again after three days, then less and less often, one title at
+  a time. There's a switch in Settings → Downloads.
+- **Nothing to press.** When one fix doesn't work, Finesse tries the next, and comes back later by
+  itself. Only what a person has to sort out, like a full disk, waits for you.
+- A title whose copies keep coming back wrong is tried at most 8 times in two weeks, instead of
+  downloading the same thing for ever.
+
+**The TV app**
+
+- **Long libraries no longer go blank half way down**, losing your place on the way.
+- **Page titles, filters and buttons are out from under the top bar** (LG TVs from 2020 and older).
+- **Much less work per press.** Moving around Home redraws the screen once per press instead of
+  several times, posters are fetched at the size they're shown, and holding an arrow stops when you
+  let go.
+- **You can always see where you are:** episodes, genres and library tiles have a highlight too, and
+  only one thing on Home looks selected.
+- **Arrows do what you expect.** Rows line up under the bar with their title, Right stops at the end
+  of a row, and Back from deep in a long page goes to its top first.
+- Icons no longer touch their labels, and menus open next to their button.
+- Preview clips in cards are off on TVs (Settings → Appearance turns them on).
+
 ## Self-Healing, Speed, Roku Cast, Settings, Soundtracks & Full-App Polish — v3.2.9 (2026-11-25)
 
 - **Soundtracks in one click** — Movie and Show detail pages now have a **Soundtrack** button that searches Lidarr for the original soundtrack or score (ranking real soundtracks above covers/tributes), shows if it's already in your Music library, and downloads only that soundtrack album into Lidarr without subscribing to the composer's whole discography.

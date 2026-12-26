@@ -165,9 +165,61 @@ export function dropWoffFallbacks(css) {
   })
 }
 
+/** A box shorthand's 1–4 values as [top, right, bottom, left] (spaces inside calc()/var() don't split). */
+function boxValues(value) {
+  const v = []
+  let depth = 0
+  let word = ''
+  for (const c of value.trim()) {
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    if (/\s/.test(c) && depth === 0) {
+      if (word) v.push(word)
+      word = ''
+    } else word += c
+  }
+  if (word) v.push(word)
+  return [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]]
+}
+
+/**
+ * env() arrived in Chromium 69, one version after the LG CX: a declaration using it is dropped
+ * whole there. The app pads every page with calc(4rem + env(safe-area-inset-top)), so without
+ * this each page starts underneath the nav bar. A TV has no notch: its insets are 0. What's left
+ * of max(1rem, 0px) is its other side (max() is Chromium 79+).
+ */
+export function dropSafeAreas(css) {
+  return css
+    .replace(/env\(\s*safe-area-inset-[a-z]+\s*(?:,[^()]*)?\)/g, '0px')
+    .replace(/([:\s,(])max\(\s*([^(),]+)\s*,\s*0px\s*\)/g, '$1$2')
+    .replace(/([:\s,(])max\(\s*0px\s*,\s*([^(),]+)\s*\)/g, '$1$2')
+}
+
+/**
+ * Tailwind composes filters and digit styles from `var(--tw-x,)`; an empty fallback is a syntax
+ * error before Chromium 84, so the whole declaration goes. Keep the parts that change how
+ * something reads (dark logos turned white, dimmed art, digits of one width). Blurs and drop
+ * shadows stay off on purpose: they're what a TV can't draw while it scrolls.
+ */
+export function lowerEmptyFallbacks(css) {
+  return css.replace(/(?<=^|[{}])([^{}]*)\{([^{}]*var\(--tw-[\w-]+,\)[^{}]*)\}/g, (whole, sel, body) => {
+    const out = body
+      .replace(/(^|;)font-variant-numeric:[^;]*/g, (m, pre) => (sel.includes('tabular-nums') ? `${pre}font-variant-numeric:tabular-nums` : m))
+      .replace(/(^|;)filter:var\(--tw-blur,\)[^;]*/g, (m, pre) =>
+        /brightness|invert|grayscale/.test(sel)
+          ? `${pre}filter:var(--tw-brightness,brightness(1)) var(--tw-grayscale,grayscale(0)) var(--tw-invert,invert(0))`
+          : m,
+      )
+    return `${sel}{${out}}`
+  })
+}
+
 export function downlevelCss(css) {
   // 0. Inlined woff fonts next to their woff2 twins: never used on a TV.
   css = dropWoffFallbacks(css)
+
+  // 0b. Safe-area insets, and utilities built from empty fallbacks.
+  css = lowerEmptyFallbacks(dropSafeAreas(css))
 
   // 1. Drop `@layer a, b, c;` ordering statements.
   css = css.replace(/@layer[^{};]*;/g, '')
@@ -238,12 +290,20 @@ export function downlevelCss(css) {
     ['margin-block', ['margin-top', 'margin-bottom']],
     ['border-inline-start-width', ['border-left-width']],
     ['border-inline-end-width', ['border-right-width']],
+    ['border-inline-width', ['border-left-width', 'border-right-width']],
+    ['border-inline-style', ['border-left-style', 'border-right-style']],
+    ['border-block-width', ['border-top-width', 'border-bottom-width']],
+    ['border-block-style', ['border-top-style', 'border-bottom-style']],
   ]
   for (const [prop, physical] of LOGICAL) {
     css = css.replace(new RegExp(`([{;])${prop}:([^;}]+)`, 'g'), (_, pre, val) =>
       pre + physical.map((p) => `${p}:${val}`).join(';'))
   }
-  css = css.replace(/([{;])inset:([^;}]+)/g, '$1top:$2;right:$2;bottom:$2;left:$2')
+  css = css.replace(/([{;])inset:([^;}]+)/g, (_, pre, val) => {
+    const important = /\s*!important$/.test(val) ? '!important' : ''
+    const [t, r, b, l] = boxValues(val.replace(/\s*!important$/, ''))
+    return `${pre}top:${t}${important};right:${r}${important};bottom:${b}${important};left:${l}${important}`
+  })
 
   // 8. Tailwind group-variant selectors use :is(:where(.group)…) — unparseable
   //    on Chromium <88, which silently killed the D-pad focus ring on cards.
@@ -284,13 +344,17 @@ export function downlevelCss(css) {
   //    `hidden md:flex gap-1`) — cover those too; the TV viewport is a fixed
   //    1920px, so sm/md/lg/xl variants are always active there.
   const ROW_DISPLAYS = ['.flex', '.inline-flex', '.sm\\:flex', '.md\\:flex', '.lg\\:flex', '.xl\\:flex', '.md\\:inline-flex']
-  const COL_DISPLAYS = ['.flex-col', '.sm\\:flex-col', '.md\\:flex-col', '.lg\\:flex-col']
+  // A phone's column that is a row (or a grid, which has real gaps) on wider screens is one on the
+  // TV too: `flex-col sm:flex-row` got the column's margins, which hung a title's buttons below Play.
+  const ROW_ON_TV = ':not([class*=":flex-row"])'
+  const GRID_ON_TV = ':not([class*=":grid"])'
+  const COL_DISPLAYS = ['.flex-col', '.sm\\:flex-col', '.md\\:flex-col', '.lg\\:flex-col'].map((d) => `${d}${ROW_ON_TV}${GRID_ON_TV}`)
   const gapRules = []
   for (const m of css.matchAll(/\.((?:\\.|[\w-])+)\{(gap|column-gap|row-gap):([^};]+)\}/g)) {
     const [, name, prop, value] = m
     if (!/gap/.test(name)) continue
     if (prop === 'gap' || prop === 'column-gap') {
-      gapRules.push(ROW_DISPLAYS.map((d) => `${d}.${name}>*+*`).join(',') + `{margin-left:${value}}`)
+      gapRules.push(ROW_DISPLAYS.map((d) => `${d}${GRID_ON_TV}.${name}>*+*`).join(',') + `{margin-left:${value}}`)
     }
     if (prop === 'gap' || prop === 'row-gap') {
       gapRules.push(COL_DISPLAYS.map((d) => `${d}.${name}>*+*`).join(',') + `{margin-left:0;margin-top:${value}}`)
@@ -384,6 +448,10 @@ export function downlevelCss(css) {
     'a.group:focus,a.group:hover,a[class*="group/"]:focus,a[class*="group/"]:hover{outline:none!important;box-shadow:none!important}' +
     'a:focus:not(.group):not([class*="group/"]):not(.own-focus),button:focus:not(.own-focus):not(.os-tile),select:focus,input:focus:not(.search-field),textarea:focus,[tabindex]:focus:not(.own-focus):not(.group):not([class*="group/"]){box-shadow:0 0 0 2px #08090e,0 0 0 5px var(--color-accent-400,#7a8fd8)!important}' +
     'html:not([data-nav-mode="spatial"]) a:hover:not(.group):not([class*="group/"]):not(.own-focus),html:not([data-nav-mode="spatial"]) button:hover:not(.own-focus):not(.os-tile){box-shadow:0 0 0 2px #08090e,0 0 0 5px var(--color-accent-400,#7a8fd8)!important}' +
+    // Links and buttons that are the card themselves (episodes, genres, libraries) have no poster
+    // inside to ring: without this the remote's place was invisible on them.
+    '.group[class*="rounded"]:focus:not(.own-focus),[class*="group/"][class*="rounded"]:focus:not(.own-focus),a.row-title:focus{box-shadow:0 0 0 2px #08090e,0 0 0 5px var(--color-accent-400,#7a8fd8)!important}' +
+    'a.row-title:focus{border-radius:8px}' +
     '.group:focus .tilt,html:not([data-nav-mode="spatial"]) .group:hover .tilt{transform:scale(1.04);box-shadow:0 0 0 2px #08090e,0 0 0 5px var(--color-accent-400,#7a8fd8)!important}' +
     '.group\\/cast:focus>div,html:not([data-nav-mode="spatial"]) .group\\/cast:hover>div{transform:scale(1.05);box-shadow:0 0 0 2px #08090e,0 0 0 5px var(--color-accent-400,#7a8fd8)!important}'
 

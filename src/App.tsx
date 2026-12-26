@@ -1,6 +1,6 @@
 import { MomentArrivals } from './components/moments/MomentsBell'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Suspense, useEffect, useLayoutEffect, useMemo } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { lazyPage } from './lib/lazyPage'
 import { PageError } from './components/PageError'
 import { useAuth } from './auth/AuthContext'
@@ -22,7 +22,7 @@ import TvBoot from './components/TvBoot'
 import TvPointer from './components/TvPointer'
 import FocusBackdrop from './components/FocusBackdrop'
 import Marquee from './components/Marquee'
-import { useSpatialNavigation } from './lib/spatialNav'
+import { backToTop, useSpatialNavigation } from './lib/spatialNav'
 import { useRouteMemory } from './lib/routeMemory'
 import { useRemoteControl } from './lib/remoteControl'
 import { routeCommitted, transitionActive } from './lib/motion'
@@ -95,6 +95,8 @@ export default function App() {
   // Game controllers drive the app like a remote (lib/gamepad).
   useEffect(() => initGamepad(), [])
 
+  const here = useRef(location.pathname)
+  here.current = location.pathname
   // Remote/keyboard Back everywhere (player included): close the topmost open
   // menu/sheet first, otherwise step back — see lib/back.ts for the webOS
   // double-back guard and exit-at-root behavior.
@@ -112,6 +114,7 @@ export default function App() {
       }
       if (typing) return // Escape in a plain field: nothing to close, don't navigate
       e.preventDefault()
+      if (IS_TV && /^\/(library\/.*|browse)?$/.test(here.current) && backToTop()) return
       goBack(navigate)
     }
     window.addEventListener('keydown', onKey)
@@ -168,7 +171,8 @@ export default function App() {
       {__WEBOS__ && <TvBoot />}
       {__WEBOS__ && <TvPointer />}
       {!IS_TV && !inFullBleedPlayer && <MoodWash />}
-      {!inFullBleedPlayer && <FocusBackdrop />}
+      {/* Not on a TV: a full-screen picture behind the page makes it draw the whole page in extra layers. */}
+      {!IS_TV && !inFullBleedPlayer && <FocusBackdrop />}
       <Marquee />
       {!IS_TV && !inFullBleedPlayer && <div className="grain" aria-hidden />}
       <ControllerHint />

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { pushBackHandler } from '../lib/back'
+import { layoutRect, layoutViewport } from '../lib/screen'
 
 // The app's own dropdowns: native <select> looks like the OS (and can't be
 // styled or reached cleanly with a remote), so sort pickers, filters and ⋯
@@ -74,14 +75,16 @@ function Panel({
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
   useLayoutEffect(() => {
     const place = () => {
-      const t = pop.triggerRef.current?.getBoundingClientRect()
+      const trigger = pop.triggerRef.current
       const panel = pop.panelRef.current
-      if (!t || !panel) return
+      if (!trigger || !panel) return
+      const t = layoutRect(trigger)
+      const view = layoutViewport()
       const h = panel.offsetHeight
-      const vh = window.innerHeight
+      const vh = view.height
       const up = placement === 'above' || (t.bottom + 8 + h > vh - 8 && t.top - 8 - h > 8)
       const next: CSSProperties = { position: 'fixed', top: up ? t.top - 8 - h : t.bottom + 8 }
-      if (align === 'right') next.right = Math.max(8, window.innerWidth - t.right)
+      if (align === 'right') next.right = Math.max(8, view.width - t.right)
       else next.left = Math.max(8, t.left)
       setStyle(next)
     }

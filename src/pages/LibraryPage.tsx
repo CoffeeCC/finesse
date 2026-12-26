@@ -19,6 +19,8 @@ import { DiceIcon, useSurprise } from '../lib/surprise'
 import { formatRuntime } from '../api/types'
 import type { JfItem } from '../api/types'
 import { peerOf } from '../lib/peers'
+import { uiZoom } from '../lib/screen'
+import { IS_TV } from '../lib/device'
 
 const TEXT_BLOCK = 56
 const ROW_GAP = 8
@@ -206,6 +208,8 @@ export default function LibraryPage() {
   // Floating letter chip while scrolling the name-sorted grid
   const [scrolling, setScrolling] = useState(false)
   useEffect(() => {
+    // A TV scrolls on every press (this would redraw the page twice more each time), and its A–Z rail shows the letter.
+    if (IS_TV) return
     let timer: ReturnType<typeof setTimeout>
     const onScroll = () => {
       setScrolling(true)
@@ -267,6 +271,10 @@ export default function LibraryPage() {
   const rowCount = Math.ceil(total / columns)
 
   // --- Virtualizer (window scroll) ---
+  // The page scrolls in screen px and the grid is laid out in layout px: with the UI zoomed (the TV
+  // starts at 130%) they differ, and the rows it drew ran ahead of the screen until a long library
+  // went blank half way down. The virtualizer works in screen px throughout; the grid divides back.
+  const zoom = uiZoom()
   const [scrollMargin, setScrollMargin] = useState(0)
   useLayoutEffect(() => {
     if (gridRef.current) setScrollMargin(gridRef.current.offsetTop)
@@ -274,15 +282,16 @@ export default function LibraryPage() {
 
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
-    estimateSize: () => rowHeight,
-    overscan: 4,
-    scrollMargin,
+    estimateSize: () => rowHeight * zoom,
+    // A remote moves one row at a time: fewer cards to keep alive on a TV.
+    overscan: IS_TV ? 2 : 4,
+    scrollMargin: scrollMargin * zoom,
   })
   // Recompute row sizes when layout changes
   useEffect(() => {
     virtualizer.measure()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowHeight, rowCount])
+  }, [rowHeight, rowCount, zoom])
 
   const virtualRows = virtualizer.getVirtualItems()
   const visibleStart = virtualRows.length ? virtualRows[0].index * columns : 0
@@ -304,7 +313,7 @@ export default function LibraryPage() {
   // --- Alphabet rail ---
   // Use the actual scroll position (not overscanned virtual rows) so the
   // active letter matches what's at the top of the viewport.
-  const scrollOffset = virtualizer.scrollOffset ?? 0
+  const scrollOffset = (virtualizer.scrollOffset ?? 0) / zoom
   const topIndex =
     rowHeight > 0
       ? Math.max(0, Math.floor((scrollOffset - scrollMargin + NAV_OFFSET) / rowHeight)) * columns
@@ -323,7 +332,7 @@ export default function LibraryPage() {
     const offset = index?.letterOffsets.get(letter)
     if (offset == null) return
     const rowIndex = Math.floor(offset / columns)
-    window.scrollTo({ top: scrollMargin + rowIndex * rowHeight - NAV_OFFSET, behavior: 'instant' as ScrollBehavior })
+    window.scrollTo({ top: (scrollMargin + rowIndex * rowHeight - NAV_OFFSET) * zoom, behavior: 'instant' as ScrollBehavior })
   }
 
   const availableLetters = useMemo(() => new Set(index?.letters ?? []), [index])
@@ -506,7 +515,7 @@ export default function LibraryPage() {
         </div>
       ) : (
         <>
-          <div ref={gridRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
+          <div ref={gridRef} className="relative" style={{ height: virtualizer.getTotalSize() / zoom }}>
             {gridWidth > 0 &&
               virtualRows.map((vRow) => (
                 <div
@@ -515,7 +524,7 @@ export default function LibraryPage() {
                   // (LG CX = Chromium 68), which butted every poster together.
                   className="absolute left-0 w-full grid"
                   style={{
-                    transform: `translateY(${vRow.start - scrollMargin}px)`,
+                    transform: `translateY(${vRow.start / zoom - scrollMargin}px)`,
                     gap: GAP,
                     gridTemplateColumns: listMode ? '1fr' : `repeat(${columns}, ${cardWidth}px)`,
                   }}

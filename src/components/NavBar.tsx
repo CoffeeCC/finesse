@@ -17,6 +17,7 @@ import { openQuickMenu } from '../lib/quickMenu'
 import { useArrQueue } from '../api/queries'
 import MomentsBell from './moments/MomentsBell'
 import { IS_TV } from '../lib/device'
+import { layoutRect, layoutViewport } from '../lib/screen'
 import { ActionMenu } from './Menu'
 import { useFriendMusic } from './FriendAlbums'
 import { beginServerUpdate, useServerUpdate } from '../lib/appUpdate'
@@ -446,8 +447,9 @@ function AccountMenu({
   useOverlayFocus(Boolean(pos), popRef)
   useLayoutEffect(() => {
     const place = () => {
-      const r = anchor.current?.getBoundingClientRect()
-      if (r) setPos({ top: r.bottom + 10, right: Math.max(12, window.innerWidth - r.right) })
+      if (!anchor.current) return
+      const r = layoutRect(anchor.current)
+      setPos({ top: r.bottom + 10, right: Math.max(12, layoutViewport().width - r.right) })
     }
     place()
     window.addEventListener('resize', place)

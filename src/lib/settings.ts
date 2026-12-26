@@ -44,6 +44,8 @@ export interface Prefs {
   previewSound: boolean
   /** Hovering a card with no preview clip flips through its scrub (trickplay) thumbnails. */
   thumbPreviews: boolean
+  /** TV: resting on a card plays its preview clip in it. Off by default: it slows the next press. */
+  focusPreviews: boolean
   /** Idle "marquee" screensaver — library backdrops + logos drift by when idle. */
   screensaver: boolean
   /** Player: glow of the current scene fills the letterbox bars. */
@@ -72,6 +74,7 @@ const DEFAULTS: Prefs = {
   previewQuality: 'high',
   previewSound: true,
   thumbPreviews: true,
+  focusPreviews: false,
   screensaver: true,
   ambient: true,
   tiltParallax: false,

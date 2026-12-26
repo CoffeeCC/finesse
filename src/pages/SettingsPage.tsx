@@ -564,7 +564,7 @@ export default function SettingsPage() {
         >
           <div
             ref={chipRow}
-            className="flex lg:flex-col gap-1.5 overflow-x-auto no-scrollbar max-lg:px-4 max-lg:sm:px-6 max-lg:py-2.5 max-lg:supports-[top:max(0px,env(safe-area-inset-top))]:pl-[max(1rem,env(safe-area-inset-left))] max-lg:supports-[top:max(0px,env(safe-area-inset-top))]:pr-[max(1rem,env(safe-area-inset-right))]"
+            className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible no-scrollbar max-lg:px-4 max-lg:sm:px-6 max-lg:py-2.5 max-lg:supports-[top:max(0px,env(safe-area-inset-top))]:pl-[max(1rem,env(safe-area-inset-left))] max-lg:supports-[top:max(0px,env(safe-area-inset-top))]:pr-[max(1rem,env(safe-area-inset-right))]"
           >
             <p className="hidden lg:block mb-1 px-3.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400">You</p>
             {mine.map(navButton)}
@@ -740,13 +740,23 @@ export default function SettingsPage() {
                   triggerClassName={WIDE_TRIGGER}
                 />
               </Field>
-              <Toggle
-                label="Thumbnail previews"
-                hint="When a title has no preview clip, hovering its card flips through its scrub thumbnails instead."
-                checked={prefs.thumbPreviews}
-                onChange={(v) => update({ thumbPreviews: v })}
-                scope="device"
-              />
+              {__WEBOS__ ? (
+                <Toggle
+                  label="Preview clips"
+                  hint="Rest on a title and its clip plays in the card. Moving around is quicker with this off."
+                  checked={prefs.focusPreviews}
+                  onChange={(v) => update({ focusPreviews: v })}
+                  scope="device"
+                />
+              ) : (
+                <Toggle
+                  label="Thumbnail previews"
+                  hint="When a title has no preview clip, hovering its card flips through its scrub thumbnails instead."
+                  checked={prefs.thumbPreviews}
+                  onChange={(v) => update({ thumbPreviews: v })}
+                  scope="device"
+                />
+              )}
               <Toggle
                 label="Reduce motion"
                 hint="Stills animations, page transitions, previews and drifting art. Always on when your device asks for less motion."

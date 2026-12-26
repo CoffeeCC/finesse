@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -136,7 +137,13 @@ export default defineConfig(({ mode }) => {
       // webOS 3–5 (Chromium 53–68) predate globalThis (Chrome 71).
       ...(isWebos ? { globalThis: 'window' } : {}),
     },
-    plugins: [react(), tailwindcss(), ...(isWebos ? [] : [versionFile()])],
+    plugins: [
+      // TV: text beside an icon gets an element of its own, so the gap between them survives.
+      isWebos
+        ? react({ babel: { plugins: [[fileURLToPath(new URL('./webos/tv-text-gaps.mjs', import.meta.url)), { from: fileURLToPath(new URL('./src/components/TvText.tsx', import.meta.url)) }]] } })
+        : react(),
+      tailwindcss(), ...(isWebos ? [] : [versionFile()]),
+    ],
     server: { port: 5173, proxy },
     preview: { port: 5173, proxy },
     ...(isWebos
