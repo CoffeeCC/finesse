@@ -94,6 +94,9 @@ const UNFILED_MS = 12 * 60 * 60_000
 const REFETCH_MS = 90 * 24 * 60 * 60_000
 const MAX_REFETCH = 60
 const REFETCH_ROUND = 2
+/** SABnzbd's job ids: SABnzbd_nzo_x1y2z3 up to version 4, a UUID since 5. Nothing else may reach its
+ *  delete command, where "all" and "completed" mean just that. */
+export const SAB_ID = /^(?:SABnzbd_nzo_\w+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
 const REFETCH_TRIES = 4
 /** A torrent that hasn't moved a byte for this long is as good as stalled. */
 export const NO_PROGRESS_MS = 6 * HOUR
@@ -649,7 +652,7 @@ export class DownloadRescue {
    *  the archive, which still counts: drop that one entry (its files are long gone; none are touched). */
   private async forget(downloadId: string | undefined): Promise<void> {
     const sab = this.settings.get().services.sabnzbd
-    if (!sab?.url || !sab.apiKey || !/^SABnzbd_nzo_\w+$/.test(downloadId ?? '')) return
+    if (!sab?.url || !sab.apiKey || !SAB_ID.test(downloadId ?? '')) return
     const q = new URLSearchParams({ mode: 'history', name: 'delete', value: downloadId!, archive: '0', output: 'json', apikey: sab.apiKey })
     try {
       const r = await fetch(joinUrl(sab.url, '/api', `?${q}`), { signal: AbortSignal.timeout(10000), redirect: 'error' })

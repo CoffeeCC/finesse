@@ -1,5 +1,9 @@
 # Finesse — TODO
 
+## SABnzbd 5 as well — v3.3.4 (2026-12-26)
+
+- The fix in 3.3.3 didn't recognise SABnzbd 5's new job ids, so there it changed nothing. It does now.
+
 ## SABnzbd lets the good copies back in — v3.3.3 (2026-12-26)
 
 - SABnzbd turns down anything it has downloaded before, so the copies 3.3.2 fetched again were

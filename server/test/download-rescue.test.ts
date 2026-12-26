@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { DownloadRescue, MAX_SWAPS, MAX_SWAPS_LONG, NO_PROGRESS_MS, diagnose, type QueueRecord } from '../src/downloadRescue.ts'
+import { DownloadRescue, MAX_SWAPS, MAX_SWAPS_LONG, NO_PROGRESS_MS, SAB_ID, diagnose, type QueueRecord } from '../src/downloadRescue.ts'
 import { listen } from './helpers.ts'
 import { call, fakeJellyfin, finesse } from './peers.ts'
 
@@ -455,7 +455,7 @@ test('the very same copies are fetched again from history; SABnzbd forgets just 
   const name = (e: number) => `The.Super.Dimension.Fortress.Macross.1982.S01E0${e}.1080p.BluRay.x264`
   const day = (n: number) => new Date(Date.now() - n * 24 * HOUR).toISOString()
   const grab = (id: number, episodeId: number, sourceTitle: string, over: Record<string, string> = {}, ago = 18) => ({
-    id, episodeId, sourceTitle, downloadId: `SABnzbd_nzo_${id}`, date: day(ago), data: { seriesMatchType: 'Id', downloadUrl: `http://site.invalid/${id}`, protocol: '1', indexer: 'Site', size: '9', publishedDate: day(18), ...over },
+    id, episodeId, sourceTitle, downloadId: id === 1 ? '243b80f2-bf47-425f-a8d6-fa26a3ac43dc' : `SABnzbd_nzo_${id}`, date: day(ago), data: { seriesMatchType: 'Id', downloadUrl: `http://site.invalid/${id}`, protocol: '1', indexer: 'Site', size: '9', publishedDate: day(18), ...over },
   })
   const history = [
     grab(1, 1, name(1)), grab(2, 2, name(2)), // 2 is in the library by now
@@ -500,7 +500,7 @@ test('the very same copies are fetched again from history; SABnzbd forgets just 
   try {
     const r = new DownloadRescue(settings)
     await r.tick()
-    assert.deepEqual(forgotten, ['SABnzbd_nzo_1', 'SABnzbd_nzo_3'])
+    assert.deepEqual(forgotten, ['243b80f2-bf47-425f-a8d6-fa26a3ac43dc', 'SABnzbd_nzo_3'])
     assert.deepEqual(pushed.map((p) => p.title), [name(1), name(3)])
     assert.deepEqual([pushed[0]!.downloadUrl, pushed[0]!.protocol, pushed[0]!.tvdbId], ['http://site.invalid/1', 'usenet', 73038])
     assert.deepEqual([r.status().log[0]!.what, r.status().log[0]!.title, r.status().log[0]!.reason], ['unblocked', 'Macross', '1 good copy is being downloaded again'])
@@ -513,4 +513,9 @@ test('the very same copies are fetched again from history; SABnzbd forgets just 
     server.closeAllConnections()
     server.close()
   }
+})
+
+test('only one job’s id ever reaches SABnzbd’s delete, in the old form and the new', () => {
+  for (const id of ['SABnzbd_nzo_abc123', '243b80f2-bf47-425f-a8d6-fa26a3ac43dc']) assert.match(id, SAB_ID)
+  for (const id of ['', 'all', 'completed', 'failed', 'hash11', '243b80f2-bf47-425f-a8d6-fa26a3ac43dc,all', 'SABnzbd_nzo_a,SABnzbd_nzo_b', '08ada5a7a6183aae1e09d831df6748d566095a10']) assert.doesNotMatch(id, SAB_ID, id)
 })
